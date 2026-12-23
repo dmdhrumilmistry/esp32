@@ -19,6 +19,21 @@ void sn_alertq_add(sn_alertq_t *a, int q, const char *line, uint32_t now)
     memcpy(a->q[q].text + have, line, n + 1);
 }
 
+bool sn_alertq_flush(sn_alertq_t *a, int q, char *out, size_t out_len)
+{
+    if (!a->q[q].text[0] && !a->q[q].dropped) {
+        return false;
+    }
+    if (a->q[q].dropped) {
+        snprintf(out, out_len, "%s\n(+%lu more, see the event log)", a->q[q].text, (unsigned long)a->q[q].dropped);
+    } else {
+        snprintf(out, out_len, "%s", a->q[q].text);
+    }
+    a->q[q].text[0] = '\0';
+    a->q[q].dropped = 0;
+    return true;
+}
+
 int sn_alertq_take(sn_alertq_t *a, uint32_t now, char *out, size_t out_len)
 {
     for (int i = 0; i < SN_Q_COUNT; i++) {
@@ -33,13 +48,7 @@ int sn_alertq_take(sn_alertq_t *a, uint32_t now, char *out, size_t out_len)
             a->q[i].used >= SN_ALERT_BURST) {
             continue;
         }
-        if (a->q[i].dropped) {
-            snprintf(out, out_len, "%s\n(+%lu more, see the event log)", a->q[i].text, (unsigned long)a->q[i].dropped);
-        } else {
-            snprintf(out, out_len, "%s", a->q[i].text);
-        }
-        a->q[i].text[0] = '\0';
-        a->q[i].dropped = 0;
+        sn_alertq_flush(a, i, out, out_len);
         a->q[i].used++;
         return i;
     }

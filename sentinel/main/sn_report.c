@@ -90,6 +90,7 @@ char *sn_report_status(void)
     }
     sn_alert_host(st->alert_url, host, sizeof(host));
     strcpy(ports, st->ports);
+    bool encrypted = st->wifi_pass[0] != '\0';
     sn_sanitize((const uint8_t *)st->ssid, strlen(st->ssid), ssid, sizeof(ssid));
     sn_unlock();
 
@@ -97,10 +98,12 @@ char *sn_report_status(void)
     add(&t, "{\"uptime_s\":%lu,\"unix_time\":%lld,\"network\":{\"ssid\":", (unsigned long)sn_uptime(),
         now > 1700000000 ? (long long)now : 0LL);
     add_str(&t, ssid);
+    add(&t, ",\"encrypted\":%s", yes(encrypted));
     add(&t, ",\"ip\":\"%s\",\"router\":\"%s\"},", ip, gw);
     add(&t, "\"sensors\":{\"wifi_monitor\":%s,\"lan_watch\":%s,\"honeypot_ports\":\"%s\",\"learning_left_s\":%d},",
         yes(g.wifi_monitor), yes(g.lan_watch), ports, g.learning_left_s);
-    add(&t, "\"devices\":{\"online\":%d,\"reviewed\":%d,\"unreviewed\":%d},", on, known, fresh);
+    add(&t, "\"devices\":{\"online\":%d,\"reviewed\":%d,\"unreviewed\":%d,\"capacity\":%d},", on, known, fresh,
+        SN_MAX_DEVICES);
     add(&t, "\"events_since_boot\":{\"info\":%lu,\"warning\":%lu,\"alert\":%lu},", (unsigned long)ev[0],
         (unsigned long)ev[1], (unsigned long)ev[2]);
     add(&t, "\"push_notifications\":{\"service\":");

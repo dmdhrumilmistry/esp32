@@ -17,8 +17,10 @@
 
 static const char *TAG = "guard";
 
-#define MUTE_S 600            // repeat reports from one source at most every 10 minutes
-#define NEW_DEVICE_LIMIT 10   // reports per 10 minutes, then one summary
+// Repeats from one source are reported once an hour. Each kind of report also has an hourly cap, followed
+// by one summary (see sn_limit_t).
+#define MUTE_S 3600
+#define NEW_DEVICE_LIMIT 10
 #define SAVE_EVERY_S 300      // limits flash wear when someone cycles through MAC addresses
 #define MAX_SCAN_HOSTS 1024
 
@@ -35,7 +37,9 @@ typedef struct {
 } obs_t;
 
 #define QUEUE_LEN 40
-#define QUEUE_RESERVED 10 // ARP chatter may not use the last slots, so it can't crowd out attacks
+// The last slots are reserved, so that ARP chatter can't crowd out attacks, nor a port scan deauth reports.
+#define RESERVED_ARP 12
+#define RESERVED_SYN 6
 
 static QueueHandle_t s_queue;
 static uint16_t s_ports[SN_MAX_PORTS];
@@ -60,14 +64,14 @@ static err_t tap_input(struct pbuf *p, struct netif *n)
         if (sn_parse_arp(p->payload, p->len, &o.arp)) {
             o.type = OBS_ARP;
             if ((o.arp.ip & s_my_mask) == (ip & s_my_mask) && memcmp(o.arp.mac, s_my_mac, 6) != 0 &&
-                uxQueueSpacesAvailable(s_queue) > QUEUE_RESERVED) {
+                uxQueueSpacesAvailable(s_queue) > RESERVED_ARP) {
                 xQueueSend(s_queue, &o, 0);
             }
         } else if (sn_parse_syn(p->payload, p->len, &o.syn) && o.syn.dst == ip) {
             o.type = OBS_SYN;
             for (int i = 0; i < s_nports; i++) {
                 if (s_ports[i] == o.syn.dport) {
-                    xQueueSend(s_queue, &o, 0);
+                    if (uxQueueSpacesAvailable(s_queue) > RESERVED_SYN) xQueueSend(s_queue, &o, 0);
                     break;
                 }
             }
@@ -111,13 +115,10 @@ static uint64_t mac_key(int kind, const uint8_t mac[6])
     return k;
 }
 
-static sn_mute_t s_mute;
-enum { KEY_GW, KEY_AP, KEY_OPEN_AP, KEY_DEAUTH, KEY_SYN };
-
 static void on_arp(const sn_arp_t *a, bool *save)
 {
     static sn_gw_t gw;
-    static sn_rate_t rate;
+    static sn_limit_t gw_limit, new_limit, full_limit;
     char mac[18], ip[16], old[18];
     uint32_t now = sn_uptime(), rep;
     sn_net_info_t net;
@@ -125,29 +126,50 @@ static void on_arp(const sn_arp_t *a, bool *save)
     sn_format_ip(a->ip, ip);
 
     if (sn_net_info(&net)) {
+        if (!gw.known && sn_store()->gw.ip) { // remembered across restarts, or an attack in progress would be trusted
+            gw = (sn_gw_t){.ip = sn_store()->gw.ip, .known = 1, .last_ok = now};
+            memcpy(gw.mac, sn_store()->gw.mac, 6);
+        }
         sn_format_mac(gw.mac, old); // before the check may adopt the new address
-        if (sn_gw_check(&gw, net.gw, a->ip, a->mac, now) &&
-            sn_mute_hit(&s_mute, mac_key(KEY_GW, a->mac), now, MUTE_S, &rep)) {
+        sn_limit_verdict_t v = SN_QUIET;
+        if (sn_gw_check(&gw, net.gw, a->ip, a->mac, now)) {
+            v = sn_limit_hit(&gw_limit, mac_key(0, a->mac), now, MUTE_S, 3, &rep);
+        }
+        if (v == SN_REPORT) {
             sn_event(SN_Q_NETWORK, SN_ALERT, "gateway_spoofing",
                      "%s claims to be your router (%s, normally %s). Possible interception of traffic", mac, ip, old);
+        } else if (v == SN_SUMMARY) {
+            sn_event(SN_Q_NETWORK, SN_ALERT, "gateway_spoofing",
+                     "Even more addresses claim to be your router: someone is attacking your network right now");
+        }
+        if (gw.known && (gw.ip != sn_store()->gw.ip || memcmp(gw.mac, sn_store()->gw.mac, 6) != 0)) {
+            sn_store_save_gw(gw.ip, gw.mac);
         }
     }
 
     sn_lock();
-    bool added = sn_dev_seen(&sn_store()->devices, a->mac, a->ip, now, learning());
+    sn_seen_t seen = sn_dev_seen(&sn_store()->devices, a->mac, a->ip, now, learning());
     sn_unlock();
-    if (!added) {
+    if (seen == SN_SEEN_NO_ROOM &&
+        sn_limit_hit(&full_limit, 1, now, 24 * 3600, 1, &rep) == SN_REPORT) {
+        sn_event(SN_Q_NETWORK, SN_WARNING, "device_list_full",
+                 "The device list is full (%d), so new devices can't be reported. Forget the ones you don't need",
+                 SN_MAX_DEVICES);
+    }
+    if (seen != SN_SEEN_NEW) {
         return;
     }
     *save = true;
     if (learning()) {
         return;
     }
-    if (sn_rate_hit(&rate, now, MUTE_S, NEW_DEVICE_LIMIT + 1)) {
+    // A device that was forgotten and comes back is news again, hence no muting (window 0).
+    sn_limit_verdict_t v = sn_limit_hit(&new_limit, mac_key(0, a->mac), now, 0, NEW_DEVICE_LIMIT, &rep);
+    if (v == SN_SUMMARY) {
         sn_event(SN_Q_NETWORK, SN_ALERT, "new_device",
-                 "More than %d new devices in 10 minutes: someone may be faking addresses. See the device list",
+                 "More than %d new devices within an hour: someone may be faking addresses. See the device list",
                  NEW_DEVICE_LIMIT);
-    } else if (rate.count <= NEW_DEVICE_LIMIT) {
+    } else if (v == SN_REPORT) {
         sn_event(SN_Q_NETWORK, SN_WARNING, "new_device", "New device on your network: %s at %s%s", mac, ip,
                  sn_mac_is_random(a->mac) ? " (private address, likely a phone or laptop)" : "");
     }
@@ -168,9 +190,15 @@ static const char *service_name(uint16_t port)
 static void on_syn(const sn_syn_t *s)
 {
     char mac[18], ip[16], name[SN_DEV_NAME + 3] = "";
+    static sn_limit_t limit;
     uint32_t rep;
     // Keyed by hardware address: the source IP of a single packet is trivial to fake.
-    if (!sn_mute_hit(&s_mute, mac_key(KEY_SYN, s->mac), sn_uptime(), MUTE_S, &rep)) {
+    sn_limit_verdict_t v = sn_limit_hit(&limit, mac_key(0, s->mac), sn_uptime(), MUTE_S, 5, &rep);
+    if (v == SN_SUMMARY) {
+        sn_event(SN_Q_NETWORK, SN_ALERT, "honeypot",
+                 "Even more devices touched the honeypot: someone is scanning your network with changing addresses");
+    }
+    if (v != SN_REPORT) {
         return;
     }
     sn_format_mac(s->mac, mac);
@@ -192,6 +220,7 @@ static void on_syn(const sn_syn_t *s)
 static void on_deauth(const sn_deauth_t *d, bool ours)
 {
     char bssid[18], dst[18];
+    static sn_limit_t limit[2]; // noise about other networks can't use up the reports about ours
     uint32_t rep;
     sn_lock();
     for (int i = 0; !ours && i < SN_MAX_APS; i++) { // another access point of our own network
@@ -199,7 +228,7 @@ static void on_deauth(const sn_deauth_t *d, bool ours)
         ours = a->used && a->trusted && memcmp(a->bssid, d->bssid, 6) == 0;
     }
     sn_unlock();
-    if (!sn_mute_hit(&s_mute, mac_key(KEY_DEAUTH, d->bssid), sn_uptime(), MUTE_S, &rep)) {
+    if (sn_limit_hit(&limit[ours], mac_key(0, d->bssid), sn_uptime(), MUTE_S, 3, &rep) != SN_REPORT) {
         return;
     }
     sn_format_mac(d->bssid, bssid);
@@ -250,6 +279,7 @@ static void scan_lan(bool *save)
 static void scan_wifi(void)
 {
     static sn_wifi_net_t found[SN_MAX_NETS];
+    static sn_limit_t limit;
     int n = sn_net_scan(found);
     if (n < 0) {
         return;
@@ -267,12 +297,19 @@ static void scan_wifi(void)
         sn_unlock();
         save |= changed;
         sn_format_mac(found[i].bssid, mac);
-        if (v == SN_AP_WEAKER && sn_mute_hit(&s_mute, mac_key(KEY_OPEN_AP, found[i].bssid), sn_uptime(), 3600, &rep)) {
+        if (v != SN_AP_WEAKER && v != SN_AP_UNKNOWN) {
+            continue;
+        }
+        sn_limit_verdict_t r = sn_limit_hit(&limit, mac_key(v, found[i].bssid), sn_uptime(),
+                                            v == SN_AP_WEAKER ? MUTE_S : 24 * 3600, 5, &rep);
+        if (r == SN_SUMMARY) {
+            sn_event(SN_Q_NETWORK, SN_ALERT, "evil_twin",
+                     "Even more access points use your Wi-Fi name: someone nearby is faking your network");
+        } else if (r == SN_REPORT && v == SN_AP_WEAKER) {
             sn_event(SN_Q_NETWORK, SN_ALERT, "evil_twin",
                      "Fake copy of your Wi-Fi: %s uses its name without your password (channel %u, %d dBm)", mac,
                      found[i].channel, found[i].rssi);
-        } else if (v == SN_AP_UNKNOWN &&
-                   sn_mute_hit(&s_mute, mac_key(KEY_AP, found[i].bssid), sn_uptime(), 24 * 3600, &rep)) {
+        } else if (r == SN_REPORT) {
             sn_event(SN_Q_NETWORK, SN_ALERT, "evil_twin",
                      "Unknown access point uses your Wi-Fi name: %s (channel %u, %d dBm). Trust it if it's yours", mac,
                      found[i].channel, found[i].rssi);

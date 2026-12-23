@@ -19,8 +19,13 @@ typedef struct {
     bool token_set;            // MCP access enabled
     uint8_t token_hash[32];    // SHA-256 of the MCP token; the token itself is never stored
     char alert_url[SN_ALERT_URL];
+    char alert_old[SN_ALERT_URL]; // previous address that still has to be told about the change
     char ports[SN_PORTS_TEXT]; // honeypot ports, "" = off
     bool learned;              // learning period completed
+    struct {
+        uint32_t ip;           // 0 = not known yet
+        uint8_t mac[6];
+    } gw;                      // the router, as first seen
     sn_ap_t aps[SN_MAX_APS];
     sn_devices_t devices;
 } sn_store_t;
@@ -34,6 +39,8 @@ esp_err_t sn_store_save_wifi(const char *ssid, const char *pass);
 esp_err_t sn_store_save_admin(const uint8_t salt[16], const uint8_t hash[32]);
 esp_err_t sn_store_save_token(const uint8_t *hash); // NULL = disable MCP
 esp_err_t sn_store_save_alert_url(const char *url);
+esp_err_t sn_store_save_alert_old(const char *url);
+esp_err_t sn_store_save_gw(uint32_t ip, const uint8_t mac[6]);
 esp_err_t sn_store_save_ports(const char *ports);
 esp_err_t sn_store_save_learned(void);
 esp_err_t sn_store_save_aps(void);

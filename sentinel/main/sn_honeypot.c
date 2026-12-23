@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "esp_netif.h"
+#include "lwip/ip.h"
 #include "lwip/tcp.h"
 
 #include "sn_detect.h"
@@ -91,6 +92,9 @@ static esp_err_t do_listen(void *arg)
     }
     for (int i = 0; i < c->n; i++) {
         struct tcp_pcb *pcb = tcp_new(), *l = NULL;
+        if (pcb) {
+            ip_set_option(pcb, SOF_REUSEADDR); // earlier visitors may still hold connections on this port
+        }
         if (pcb && tcp_bind(pcb, IP_ANY_TYPE, c->ports[i]) == ERR_OK) {
             l = tcp_listen_with_backlog(pcb, 2);
         }

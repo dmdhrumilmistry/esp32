@@ -41,7 +41,16 @@ esp_err_t sn_store_load(void)
     get_str(h, "wifi_pass", s.wifi_pass, sizeof(s.wifi_pass), "");
     get_str(h, "alert_url", s.alert_url, sizeof(s.alert_url), "");
     get_str(h, "ports", s.ports, sizeof(s.ports), "22, 23");
-    s.admin_set = get_blob(h, "adm_salt", s.admin_salt, 16) && get_blob(h, "adm_hash", s.admin_hash, 32);
+    get_str(h, "alert_old", s.alert_old, sizeof(s.alert_old), "");
+    get_blob(h, "gw", &s.gw, sizeof(s.gw));
+    uint8_t admin[48];
+    s.admin_set = get_blob(h, "admin", admin, sizeof(admin));
+    if (s.admin_set) {
+        memcpy(s.admin_salt, admin, 16);
+        memcpy(s.admin_hash, admin + 16, 32);
+    } else { // written by the first version
+        s.admin_set = get_blob(h, "adm_salt", s.admin_salt, 16) && get_blob(h, "adm_hash", s.admin_hash, 32);
+    }
     s.token_set = get_blob(h, "token", s.token_hash, 32);
     get_blob(h, "aps", s.aps, sizeof(s.aps));
     get_blob(h, "devices", s.devices.id, sizeof(s.devices.id));
@@ -99,9 +108,12 @@ esp_err_t sn_store_save_wifi(const char *ssid, const char *pass)
 
 esp_err_t sn_store_save_admin(const uint8_t salt[16], const uint8_t hash[32])
 {
+    // One blob: losing power between two writes would leave a password that never matches.
+    uint8_t admin[48];
+    memcpy(admin, salt, 16);
+    memcpy(admin + 16, hash, 32);
     sn_lock();
-    esp_err_t err = put("adm_salt", BLOB, salt, 16);
-    if (err == ESP_OK) err = put("adm_hash", BLOB, hash, 32);
+    esp_err_t err = put("admin", BLOB, admin, sizeof(admin));
     if (err == ESP_OK) {
         memcpy(s.admin_salt, salt, 16);
         memcpy(s.admin_hash, hash, 32);
@@ -124,6 +136,7 @@ esp_err_t sn_store_save_token(const uint8_t *hash)
 }
 
 esp_err_t sn_store_save_alert_url(const char *url) { return set_str("alert_url", s.alert_url, sizeof(s.alert_url), url); }
+esp_err_t sn_store_save_alert_old(const char *url) { return set_str("alert_old", s.alert_old, sizeof(s.alert_old), url); }
 esp_err_t sn_store_save_ports(const char *ports) { return set_str("ports", s.ports, sizeof(s.ports), ports); }
 
 esp_err_t sn_store_save_learned(void)
@@ -132,6 +145,16 @@ esp_err_t sn_store_save_learned(void)
     sn_lock();
     s.learned = true;
     esp_err_t err = put("learned", U8, &v, 1);
+    sn_unlock();
+    return err;
+}
+
+esp_err_t sn_store_save_gw(uint32_t ip, const uint8_t mac[6])
+{
+    sn_lock();
+    s.gw.ip = ip;
+    memcpy(s.gw.mac, mac, 6);
+    esp_err_t err = put("gw", BLOB, &s.gw, sizeof(s.gw));
     sn_unlock();
     return err;
 }

@@ -140,13 +140,15 @@ function render() {
       }),
       button("Forget", async () => { if (confirm("Forget this device? You'll be alerted if it shows up again.")) await api("/api/device", {action: "forget", mac: d.mac}); })]));
   }
+  if (s.devices.reviewed >= s.devices.capacity) db.append(el("p", "The list is full, so new devices can't be reported. Forget the ones you don't need.", "sev warning"));
   if (!devs.length) db.append(el("p", "No devices found yet.", "mute"));
 
   const ab = $("aps"), own = st.wifi.networks.filter(n => n.own_network); ab.textContent = "";
   $("c-wifi").hidden = !s.sensors.wifi_monitor;
   for (const n of own) {
-    const t = el("div", n.bssid + (n.trusted ? "" : n.encrypted ? ": unknown" : ": fake, no password"), n.trusted ? "" : "sev alert");
-    ab.append(item(t, "channel " + n.channel + " · " + n.signal_dbm + " dBm", n.trusted || n.encrypted ? [button(n.trusted ? "Stop trusting" : "This one is mine", () => api("/api/ap", {bssid: n.bssid, trusted: !n.trusted}))] : []));
+    const fake = !n.encrypted && s.network.encrypted;
+    const t = el("div", n.bssid + (n.trusted ? "" : fake ? ": fake, no password" : ": unknown"), n.trusted ? "" : "sev alert");
+    ab.append(item(t, "channel " + n.channel + " · " + n.signal_dbm + " dBm", !fake ? [button(n.trusted ? "Stop trusting" : "This one is mine", () => api("/api/ap", {bssid: n.bssid, trusted: !n.trusted}))] : []));
   }
   if (!own.length) ab.append(el("p", "None heard in the last scan.", "mute"));
 
@@ -175,7 +177,7 @@ function form(id, fn) {
 }
 form("f-setup", async (v) => { await api("/api/setup", v); return "Saved. Rejoin your normal Wi-Fi and open http://sentinel.local/"; });
 form("f-login", async (v, f) => { await api("/api/login", v); f.reset(); await load(); });
-form("f-alerts", async (v, f) => { if (!v.url) throw new Error("Enter an address first"); await api("/api/alerts", {url: v.url.trim()}); await load(); return "Saved. Send a test to check it."; });
+form("f-alerts", async (v, f) => { v.url = v.url.trim(); if (!v.url) throw new Error("Enter an address first"); await api("/api/alerts", {url: v.url}); await load(); return "Saved. Send a test to check it."; });
 form("f-ports", async (v) => { await api("/api/honeypot", v); portsDirty = false; await load(); return "Saved."; });
 form("f-pass", async (v, f) => { await api("/api/password", v); f.reset(); setTimeout(load, 1500); return "Changed. Please log in again."; });
 $("ports").oninput = () => { portsDirty = true; };

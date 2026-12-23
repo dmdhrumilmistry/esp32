@@ -73,10 +73,15 @@ Use it only on networks you own or are allowed to monitor.
 `sn_guard.c` sits in front of the network stack and sees each received frame first. Observations go through
 a queue to one task that decides what to report. An attacker controls much of this input, so:
 
-* Repeats are muted per source, and floods of new devices collapse into one alert.
+* Repeats are muted per source for an hour. Each kind of alert also has an hourly limit, followed by one
+  summary, so changing addresses can't flood the log or use up the notifications.
 * Network events and events about Sentinel have separate logs and separate notification budgets. Noise on
   the network can't hide a login. Each budget allows 5 messages at once, then one every 10 minutes.
-* Reviewed devices and trusted access points are never pushed out of their tables.
+* Reviewed devices and trusted access points are never pushed out of their tables. When the list of 64 devices
+  is full, Sentinel says so.
+* The router's hardware address is remembered across restarts.
+* If the alert address is changed or removed, the old address is told, even after a restart.
+* Wrong passwords lock out the address they come from, not the owner.
 * The honeypot never parses or stores what a visitor sends.
 
 | File | Purpose |

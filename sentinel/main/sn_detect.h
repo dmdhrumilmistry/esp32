@@ -20,7 +20,7 @@ typedef struct {
 // True if this hit should be reported. *repeats = hits swallowed since the previous report.
 bool sn_mute_hit(sn_mute_t *m, uint64_t key, uint32_t now, uint32_t window, uint32_t *repeats);
 
-// --- deauthentication floods ------------------------------------------------------------------
+// --- counting ---------------------------------------------------------------------------------
 typedef struct {
     uint32_t start;
     uint32_t count;
@@ -28,6 +28,55 @@ typedef struct {
 
 // Counts one event; true exactly once per window, when the count reaches `limit`.
 bool sn_rate_hit(sn_rate_t *r, uint32_t now, uint32_t window, uint32_t limit);
+
+// --- flood-proof reporting --------------------------------------------------------------------
+// One per kind of report: mutes repeats from one source, and caps the total, so that someone who fakes
+// a new source address for every packet can't fill the log or use up the notifications.
+#define SN_LIMIT_WINDOW_S 3600
+typedef struct {
+    sn_mute_t mute;
+    sn_rate_t total;
+} sn_limit_t;
+
+typedef enum {
+    SN_QUIET = 0,
+    SN_REPORT,
+    SN_SUMMARY,  // the cap was just exceeded: say once that there is more
+} sn_limit_verdict_t;
+
+sn_limit_verdict_t sn_limit_hit(sn_limit_t *l, uint64_t key, uint32_t now, uint32_t window, uint32_t max,
+                                uint32_t *repeats);
+
+// Counts deauthentication frames per access point, so noise about one can't hide an attack on another.
+// True once per window when `bssid` reaches `limit`.
+#define SN_FLOOD_SLOTS 8
+typedef struct {
+    struct {
+        uint8_t bssid[6];
+        sn_rate_t rate;
+    } s[SN_FLOOD_SLOTS];
+} sn_flood_t;
+bool sn_flood_hit(sn_flood_t *f, const uint8_t bssid[6], uint32_t now, uint32_t window, uint32_t limit);
+
+// --- password guessing ------------------------------------------------------------------------
+// Locks out the guessing address, not everyone: otherwise anyone on the network could keep the owner
+// out. After many failures from many addresses, only addresses that logged in before may still try.
+#define SN_GUESS_SLOTS 16
+#define SN_GUESS_MAX 5
+#define SN_GUESS_LOCK_S 60   // doubles with each further lockout, up to about an hour
+#define SN_GUESS_TOTAL 100   // per hour, all addresses together
+typedef struct {
+    struct {
+        uint32_t ip, last, locked_until;
+        uint8_t fails, locks;
+        bool good;           // logged in from here before
+        bool used;
+    } s[SN_GUESS_SLOTS];
+    sn_rate_t total;
+} sn_guess_t;
+
+uint32_t sn_guess_locked(const sn_guess_t *g, uint32_t ip, uint32_t now);         // seconds left, 0 = may try
+void sn_guess_result(sn_guess_t *g, uint32_t ip, uint32_t now, bool correct);
 
 // --- access points broadcasting our network name ----------------------------------------------
 #define SN_MAX_APS 16

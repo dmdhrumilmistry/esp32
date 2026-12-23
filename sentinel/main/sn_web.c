@@ -1,6 +1,7 @@
 #include "sn_web.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,7 @@
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "lwip/sockets.h"
 
 #include "sn_alert.h"
@@ -21,9 +23,9 @@
 #include "sn_store.h"
 
 #define MAX_BODY 2048
+#define MAX_WAIT_US (10LL * 1000000) // per request, for its headers and again for its body
 
 static bool s_setup_mode;
-static sn_mute_t s_mute; // web server task only
 
 extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
@@ -73,16 +75,15 @@ static char *read_body(httpd_req_t *req)
 {
     char type[24] = "";
     httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)); // may be truncated, that's fine
-    if (strncmp(type, "application/json", 16) != 0 || req->content_len == 0 || req->content_len > MAX_BODY) {
+    if (strncmp(type, "application/json", 16) != 0 || req->content_len == 0) {
         return NULL;
     }
     char *buf = malloc(req->content_len + 1);
     size_t got = 0;
-    int stalls = 0;
     while (buf && got < req->content_len) {
         int r = httpd_req_recv(req, buf + got, req->content_len - got);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT && ++stalls < 3) {
-            continue; // bounded: a client that stops sending must not block everyone else
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue; // bounded by timed_recv()
         }
         if (r <= 0) {
             free(buf);
@@ -102,7 +103,7 @@ static const char *str(const cJSON *j, const char *key)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-static void client_ip(httpd_req_t *req, char out[16])
+static uint32_t client_ip(httpd_req_t *req)
 {
     struct sockaddr_storage ss;
     socklen_t len = sizeof(ss);
@@ -117,15 +118,75 @@ static void client_ip(httpd_req_t *req, char out[16])
         }
 #endif
     }
-    sn_format_ip(ntohl(ip), out);
+    return ntohl(ip);
 }
 
-// First event from a client per 10 minutes only, so failed attempts can't flood the log or the phone.
-static bool first_from(const char *ip, int kind)
+// Reports a refused client: each address once an hour, a few addresses per kind, then one summary. Someone
+// who keeps trying, or keeps changing address, can't push other events out of the log.
+static void refused(httpd_req_t *req, int severity, const char *what)
 {
-    uint64_t key = (uint64_t)(kind + 1) << 32 | ntohl(inet_addr(ip));
-    uint32_t repeats;
-    return sn_mute_hit(&s_mute, key, sn_uptime(), 600, &repeats);
+    static sn_limit_t limits[3]; // web server task only
+    uint32_t ip = client_ip(req), repeats;
+    char text[16];
+    sn_format_ip(ip, text);
+    switch (sn_limit_hit(&limits[severity], (1ULL << 32) | ip, sn_uptime(), SN_LIMIT_WINDOW_S, 5, &repeats)) {
+    case SN_REPORT: sn_event(SN_Q_DEVICE, severity, "login", "%s from %s", what, text); break;
+    case SN_SUMMARY: sn_event(SN_Q_DEVICE, SN_ALERT, "login", "%s from many addresses", what); break;
+    case SN_QUIET: break;
+    }
+}
+
+// The server has a single task, so a client that stalls or drips its request would block everyone
+// else. This limits how long each request may keep the server waiting, wherever it is waiting:
+// headers, body, or discarding a body that no handler wanted.
+static int64_t s_waited_us[CONFIG_LWIP_MAX_SOCKETS];
+
+static int64_t *waited(int fd)
+{
+    static int64_t other;
+    int i = fd - LWIP_SOCKET_OFFSET;
+    return i >= 0 && i < CONFIG_LWIP_MAX_SOCKETS ? &s_waited_us[i] : &other;
+}
+
+static int timed_recv(httpd_handle_t hd, int fd, char *buf, size_t len, int flags)
+{
+    int64_t *w = waited(fd);
+    if (*w > MAX_WAIT_US) {
+        return HTTPD_SOCK_ERR_FAIL; // closes the connection
+    }
+    int64_t start = esp_timer_get_time();
+    int r = recv(fd, buf, len, flags);
+    int err = errno;
+    *w += esp_timer_get_time() - start;
+    return r >= 0 ? r : err == EAGAIN || err == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+}
+
+static esp_err_t on_open(httpd_handle_t hd, int fd)
+{
+    *waited(fd) = 0;
+    return httpd_sess_set_recv_override(hd, fd, timed_recv);
+}
+
+// Before refusing a request that is too large: closing a connection with unread data resets it, and the
+// client may never see the answer. So read a reasonable amount; larger bodies take their chances.
+static void discard(httpd_req_t *req)
+{
+    char buf[256];
+    for (int i = 0; i < 64 && httpd_req_recv(req, buf, sizeof(buf)) > 0; i++) {
+    }
+}
+
+// Every handler starts here. False if the request was already answered: return ESP_FAIL then, which
+// closes the connection instead of reading the rest of the body.
+static bool begin(httpd_req_t *req)
+{
+    *waited(httpd_req_to_sockfd(req)) = 0;
+    if (req->content_len > MAX_BODY) {
+        discard(req);
+        fail(req, "413 Content Too Large", "request too large");
+        return false;
+    }
+    return true;
 }
 
 static bool session(httpd_req_t *req, char tok[SN_TOKEN_HEX + 1])
@@ -157,6 +218,7 @@ static void restart_task(void *arg)
 // ---------------------------------------------------------------------------
 static esp_err_t h_index(httpd_req_t *req)
 {
+    if (!begin(req)) return ESP_FAIL;
     headers(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, index_html_start, index_html_end - index_html_start - 1); // without the NUL
 }
@@ -173,6 +235,7 @@ static esp_err_t send_part(httpd_req_t *req, const char *label, char *json)
 
 static esp_err_t h_state(httpd_req_t *req)
 {
+    if (!begin(req)) return ESP_FAIL;
     char tok[SN_TOKEN_HEX + 1];
     if (s_setup_mode || !session(req, tok)) {
         return reply(req, "200 OK", s_setup_mode ? "{\"mode\":\"setup\"}" : "{\"mode\":\"login\"}");
@@ -213,19 +276,19 @@ static esp_err_t h_login(httpd_req_t *req, const cJSON *j)
     const char *pw = str(j, "password");
     char ip[16];
     int locked;
-    client_ip(req, ip);
     if (!pw || strlen(pw) > 128) {
         return bad(req, "password missing");
     }
-    if (!sn_auth_check_password(pw, &locked)) {
-        if (locked && first_from(ip, 0)) {
-            sn_event(SN_Q_DEVICE, SN_ALERT, "login", "Someone at %s is guessing Sentinel's admin password", ip);
-        } else if (!locked && first_from(ip, 1)) {
-            sn_event(SN_Q_DEVICE, SN_INFO, "login", "Wrong admin password from %s", ip);
+    if (!sn_auth_check_password(pw, client_ip(req), &locked)) {
+        refused(req, locked ? SN_ALERT : SN_INFO, locked ? "Repeated wrong admin passwords" : "Wrong admin password");
+        if (locked) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "too many attempts, try again in %d s", locked);
+            return fail(req, "429 Too Many Requests", msg);
         }
-        return locked ? fail(req, "429 Too Many Requests", "too many attempts, wait a minute")
-                      : fail(req, "401 Unauthorized", "wrong password");
+        return fail(req, "401 Unauthorized", "wrong password");
     }
+    sn_format_ip(client_ip(req), ip);
     char tok[SN_TOKEN_HEX + 1], cookie[SN_TOKEN_HEX + 64];
     sn_auth_new_session(tok);
     snprintf(cookie, sizeof(cookie), "sid=%s; Path=/; HttpOnly; SameSite=Strict", tok);
@@ -248,7 +311,7 @@ static esp_err_t h_password(httpd_req_t *req, const cJSON *j)
     const char *cur = str(j, "current"), *next = str(j, "new");
     int locked;
     if (!cur || !valid_password(next)) return bad(req, "new password must be 10-128 characters");
-    if (!sn_auth_check_password(cur, &locked)) return fail(req, "403 Forbidden", "current password is wrong");
+    if (!sn_auth_check_password(cur, client_ip(req), &locked)) return fail(req, "403 Forbidden", "current password is wrong");
     esp_err_t err = sn_auth_set_password(next);
     if (err == ESP_OK) {
         sn_event(SN_Q_DEVICE, SN_INFO | SN_PUSH, "settings", "Admin password changed");
@@ -368,16 +431,16 @@ static const char *header(httpd_req_t *req, const char *name, char *buf, size_t 
 
 static esp_err_t h_mcp(httpd_req_t *req)
 {
-    char auth[SN_TOKEN_HEX + 16] = "", version[24] = "", method[48] = "", name[48] = "", ip[16];
+    char auth[SN_TOKEN_HEX + 16] = "", version[24] = "", method[48] = "", name[48] = "";
+    if (!begin(req)) return ESP_FAIL;
     // MCP clients are programs; a browser sending Origin means some website is trying to reach in.
     if (httpd_req_get_hdr_value_len(req, "Origin") > 0) {
         return fail(req, "403 Forbidden", "requests from web pages are not allowed");
     }
     header(req, "Authorization", auth, sizeof(auth));
     if (s_setup_mode || strncasecmp(auth, "Bearer ", 7) != 0 || !sn_auth_mcp_token_valid(auth + 7)) {
-        client_ip(req, ip);
-        if (!s_setup_mode && auth[0] && first_from(ip, 2)) {
-            sn_event(SN_Q_DEVICE, SN_WARNING, "login", "AI access with a wrong token from %s", ip);
+        if (!s_setup_mode && auth[0]) {
+            refused(req, SN_WARNING, "AI access with a wrong token");
         }
         httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer");
         return fail(req, "401 Unauthorized", "valid access token required");
@@ -431,6 +494,7 @@ static esp_err_t h_action(httpd_req_t *req)
 {
     const action_t *a = req->user_ctx;
     char tok[SN_TOKEN_HEX + 1];
+    if (!begin(req)) return ESP_FAIL;
     if (s_setup_mode != (a->access == SETUP_ONLY)) {
         return fail(req, "403 Forbidden", s_setup_mode ? "finish setup first" : "already set up");
     }
@@ -453,6 +517,7 @@ esp_err_t sn_web_start(bool setup_mode)
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 5;
+    cfg.open_fn = on_open;
     httpd_handle_t srv = NULL;
     esp_err_t err = httpd_start(&srv, &cfg);
     const httpd_uri_t fixed[] = {

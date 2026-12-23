@@ -21,7 +21,7 @@ int sn_dev_count(const sn_devices_t *d, uint8_t state)
     return n;
 }
 
-bool sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t now, bool learning)
+sn_seen_t sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t now, bool learning)
 {
     int i = sn_dev_find(d, mac);
     bool added = false;
@@ -36,7 +36,7 @@ bool sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t no
             }
         }
         if (i < 0) {
-            return false; // full of reviewed devices
+            return SN_SEEN_NO_ROOM;
         }
         memset(&d->id[i], 0, sizeof(d->id[i]));
         memcpy(d->id[i].mac, mac, 6);
@@ -45,5 +45,5 @@ bool sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t no
     }
     d->live[i].ip = ip;
     d->live[i].last_seen = now;
-    return added;
+    return added ? SN_SEEN_NEW : SN_SEEN_BEFORE;
 }

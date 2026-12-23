@@ -101,6 +101,34 @@ class TestDetect(unittest.TestCase):
         self.assertEqual(lines("rate", [(t,) for t in (0, 3, 6, 9, 12, 15)]), list("000000"))  # slow trickle
         self.assertEqual(lines("rate", [(t,) for t in [0] * 5 + [10] * 5]), list("0000100001"))
 
+    def test_reports_are_capped_even_if_the_source_keeps_changing(self):
+        out = lines("limit", [(k, 0) for k in (1, 1, 2, 3, 4, 5, 1)] + [(k, 3600) for k in (6, 7)])
+        self.assertEqual(out, ["1", "0", "1", "1", "2", "0", "0", "1", "1"])
+        out = lines("limit", [(k, k) for k in range(1, 1000)])
+        self.assertEqual((out.count("1"), out.count("2")), (3, 1))
+
+    def test_deauth_floods_are_counted_per_access_point(self):
+        noise = [(f"00:00:00:00:{i >> 8:02x}:{i & 255:02x}", 0) for i in range(500)]
+        ops = [x for i in range(5) for x in ([(C, 0)] + noise[i * 5:i * 5 + 5])]
+        self.assertEqual(lines("flood", ops)[24], "1")
+        self.assertEqual(lines("flood", noise), ["0"] * 500)
+
+    def test_guessing_locks_out_only_the_guesser(self):
+        ops = [(1, 0, 0)] * 5 + [(1, 1, 1), (2, 1, 0), (2, 2, 1), (1, 59, 1), (1, 60, 1)]
+        self.assertEqual(lines("guess", ops), ["0"] * 5 + ["59", "0", "0", "1", "0"])
+
+    def test_guessing_waits_get_longer(self):
+        ops = [(1, 0, 0)] * 6 + [(1, 60, 0)] * 6 + [(1, 180, 0)] * 6
+        self.assertEqual([o for o in lines("guess", ops) if o != "0"], ["60", "120", "240"])
+        self.assertEqual(lines("guess", [(1, 0, 0)] * 5 + [(1, 60, 1)] + [(1, 61, 0)] * 6)[-1], "60")  # reset by a login
+
+    def test_guessing_from_many_addresses(self):
+        ops = [(7, 0, 1)] + [(1000 + i, 1, 0) for i in range(300)] + [(9, 2, 1), (7, 2, 1), (9, 3601, 1)]
+        out = lines("guess", ops)
+        self.assertEqual(out[1:101], ["0"] * 100)
+        self.assertTrue(all(int(o) == 3600 for o in out[101:301]), "guessing must stop")
+        self.assertEqual(out[-3:], ["3599", "0", "0"])  # strangers wait, a known address may log in
+
     def test_access_points(self):
         OK, LEARNED, UNKNOWN, WEAKER = 0, 1, 2, 3
         out = lines("ap", [(B, 0, 1), (B, 0, 0), (C, 0, 0), (C, 0, 0), (B, 1, 0), (A, 1, 1), (A, 0, 0)])
@@ -136,7 +164,7 @@ class TestDevices(unittest.TestCase):
 
     def test_full_of_known_devices(self):
         ops = [(f"00:00:00:00:00:{i:02x}", 1, 0, 1) for i in range(1, 65)] + [(A, 1, 1, 0)]
-        self.assertEqual(lines("dev", ops)[-1], "0 0 64")
+        self.assertEqual(lines("dev", ops)[-1], "2 0 64")  # says so instead of ignoring the device
 
 
 class TestAlerts(unittest.TestCase):
@@ -151,6 +179,10 @@ class TestAlerts(unittest.TestCase):
         out = lines("alertq", ops + [("add", 0, 80, "login"), ("take", 85), ("take", 700), ("take", 705)])
         self.assertEqual([o[0] for o in out[:8]], list("11111---"))
         self.assertEqual(out[8:], ["0 login", "1 noise5|noise6|noise7", "-1 "])
+
+    def test_flush_ignores_the_budget(self):
+        self.assertEqual(lines("alertq", [("add", 0, 0, "login"), ("add", 1, 0, "noise"), ("flush", 0), ("take", 9), ("take", 9)]),
+                         ["1 login", "1 noise", "-1 "])
 
     def test_overflow_is_reported(self):
         out = lines("alertq", [("add", 1, 0, "x" * 200)] * 5 + [("take", 9)])

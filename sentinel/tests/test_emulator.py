@@ -127,6 +127,7 @@ class TestEmulator(unittest.TestCase):
         cls.qemu.kill()
         cls.qemu.wait()
         cls.past_logs += cls.serial.read_text(errors="replace")
+        cls.serial.write_text("")
 
     def restarted(self):
         """Waits for the firmware to restart itself, then power-cycles the board (flash is kept).
@@ -139,7 +140,13 @@ class TestEmulator(unittest.TestCase):
         self.assertNotIn("Guru Meditation", self.log().split("cpu_start: Multicore app")[boots])
         self.power_off()
         self.power_on()
+        self.online()
         self.until("login page", lambda: self.http("GET", "/api/state")[1] == {"mode": "login"})
+
+    def online(self):
+        """Waits for the network. The emulated Ethernet driver crashes if a packet arrives before ESP-IDF has
+        started the interface; Wi-Fi delivers none that early."""
+        self.until("the network", lambda: "eth ip: " in self.log())
 
     # --- helpers ---
     def log(self):
@@ -189,6 +196,7 @@ class TestEmulator(unittest.TestCase):
 
     # --- the story, in order ---
     def test_1_setup_and_login(self):
+        self.online()
         self.until("setup mode", lambda: self.http("GET", "/api/state") == (200, {"mode": "setup"}))
         self.assertEqual(self.http("POST", "/api/login", {"password": PASSWORD})[0], 403)
         self.assertEqual(self.http("POST", "/mcp", {})[0], 401)
@@ -205,8 +213,15 @@ class TestEmulator(unittest.TestCase):
         st, _ = self.http("POST", "/api/login", raw="[" * 2000, headers={"Content-Type": "application/json"})
         self.assertEqual(st, 400)
         self.assertEqual(self.http("POST", "/api/login", raw="a=1", headers={"Content-Type": "text/plain"})[0], 400)
-        self.assertEqual(self.http("POST", "/api/login", {"password": "x" * 3000})[0], 400)
+        self.assertEqual(self.http("POST", "/api/login", {"password": "x" * 3000})[0], 413)
         self.state()
+        # A client that never finishes its request must not block the others for long.
+        with socket.create_connection(("127.0.0.1", self.web)) as slow:
+            slow.sendall(b"POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 99\r\n\r\n{")
+            time.sleep(0.5)
+            start = time.time()
+            self.state()
+            self.assertLess(time.time() - start, 19)
 
     def test_3_push_notifications(self):
         self.assertEqual(self.http("POST", "/api/alerts", {"url": "http://10.0.2.2/x"})[0], 400)
@@ -234,6 +249,12 @@ class TestEmulator(unittest.TestCase):
         self.assertEqual(e["severity"], "alert")
         self.assertIn("00:de:ad:be:ef:01 claims to be your router (10.0.2.2, normally 52:55:0a:00:02:02)", e["message"])
         self.pushed("claims to be your router")
+        # An attacker who changes address all the time gets a few reports, then one summary.
+        for i in range(60):
+            self.wire.send(arp(bytes([0, 0xDE, 0xAD, 0, 1, i]), "10.0.2.2"))
+            time.sleep(0.02)
+        self.event("gateway_spoofing", "Even more addresses")
+        self.assertLessEqual(sum(e["kind"] == "gateway_spoofing" for e in self.state()["log"]["events"]), 4)
 
     def test_6_honeypot(self):
         with socket.create_connection(("127.0.0.1", self.telnet), timeout=20) as s:
@@ -267,6 +288,10 @@ class TestEmulator(unittest.TestCase):
         auth = {"Authorization": "Bearer " + r["token"]}
         self.assertEqual(self.http("POST", "/mcp", {}, {"Authorization": "Bearer " + "0" * 64})[0], 401)
         self.event("login", "wrong token")
+        # New bait ports open at once, even though visitors have just used the old ones.
+        for ports in ("", "22, 23"):
+            self.assertEqual(self.http("POST", "/api/honeypot", {"ports": ports})[0], 200)
+        self.assertNotIn("could not be opened", self.log())
         self.assertEqual(self.http("POST", "/mcp", {}, {**auth, "Origin": "http://evil.example"})[0], 403)
         self.assertEqual(self.http("GET", "/mcp", headers=auth)[0], 405)
         # The AI token must not work as an admin session.
@@ -318,13 +343,19 @@ class TestEmulator(unittest.TestCase):
             st, _ = self.http("POST", "/api/login", {"password": "guess guess"})
         self.assertEqual(st, 429)
         self.assertEqual(self.http("POST", "/api/login", {"password": PASSWORD})[0], 429)
-        self.pushed("guessing Sentinel's admin password")
+        self.pushed("Repeated wrong admin passwords")
         self.until("lockout ends", lambda: self.http("POST", "/api/login", {"password": PASSWORD})[0] == 200, 80)
         dev = next(d for d in self.state()["lan"]["devices"] if d["mac"] == "00:11:22:33:44:55")
         self.assertEqual((dev["name"], dev["reviewed"]), ("Dana's TV", True))
         self.assertEqual(self.state()["status"]["sensors"]["learning_left_s"], 0)
+        # The router is remembered across the restart: an attack that is already going on isn't trusted.
+        Push.got.clear()
+        self.wire.send(arp(FAKE, "10.0.2.2"))
+        self.event("gateway_spoofing", "normally 52:55:0a:00:02:02")
+        # Whoever takes over Sentinel and changes the address twice can't hide it from the first one.
+        self.assertEqual(self.http("POST", "/api/alerts", {"url": self.push_url.replace("my-topic", "theirs")})[0], 200)
         self.assertEqual(self.http("POST", "/api/alerts", {"url": ""})[0], 200)
-        self.pushed("turned off or moved")
+        self.assertEqual(self.pushed("turned off or moved")[0], "/my-topic")
         self.assertNotIn("Guru Meditation", self.log())
         self.assertNotIn("abort()", self.log())
 

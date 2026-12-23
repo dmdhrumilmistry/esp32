@@ -9,21 +9,19 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 
+#include "sn_detect.h"
+#include "sn_log.h"
 #include "sn_store.h"
 
 #define ITERATIONS 20000
 #define MAX_SESSIONS 4
 #define SESSION_IDLE_US (30LL * 60 * 1000000)
-#define MAX_FAILS 5
-#define LOCKOUT_US (60LL * 1000000)
 
 // Only the web server task touches this state, so it needs no lock.
 static struct {
     uint8_t hash[32];
     int64_t expires;
 } s_sessions[MAX_SESSIONS];
-static int s_fails;
-static int64_t s_locked_until;
 
 static bool derive(const char *password, const uint8_t salt[16], uint8_t out[32])
 {
@@ -63,12 +61,12 @@ esp_err_t sn_auth_set_password(const char *password)
     return err;
 }
 
-bool sn_auth_check_password(const char *password, int *locked_s)
+bool sn_auth_check_password(const char *password, uint32_t client_ip, int *locked_s)
 {
-    int64_t now = esp_timer_get_time();
-    *locked_s = 0;
-    if (now < s_locked_until) {
-        *locked_s = (int)((s_locked_until - now) / 1000000) + 1;
+    static sn_guess_t guess;
+    uint32_t now = sn_uptime();
+    *locked_s = (int)sn_guess_locked(&guess, client_ip, now);
+    if (*locked_s) {
         return false;
     }
     const sn_store_t *st = sn_store();
@@ -76,13 +74,8 @@ bool sn_auth_check_password(const char *password, int *locked_s)
     bool ok = st->admin_set && derive(password, st->admin_salt, hash) &&
               mbedtls_ct_memcmp(hash, st->admin_hash, 32) == 0;
     mbedtls_platform_zeroize(hash, sizeof(hash));
-    if (ok) {
-        s_fails = 0;
-    } else if (++s_fails >= MAX_FAILS) {
-        s_fails = 0;
-        s_locked_until = now + LOCKOUT_US;
-        *locked_s = (int)(LOCKOUT_US / 1000000);
-    }
+    sn_guess_result(&guess, client_ip, now, ok);
+    *locked_s = (int)sn_guess_locked(&guess, client_ip, now);
     return ok;
 }
 

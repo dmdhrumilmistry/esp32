@@ -75,31 +75,55 @@ int sn_net_scan(sn_wifi_net_t out[SN_MAX_NETS]) { return -1; }
 // Wi-Fi
 // ---------------------------------------------------------------------------
 #include "esp_random.h"
+#include "esp_timer.h"
+#include <stdlib.h>
 #include "esp_wifi.h"
 
 #define FLOOD_WINDOW_S 10
+#define RECONNECT_US (3 * 1000000)
+#define MAX_RECORDS 100
 
 static uint8_t s_bssid[6]; // access point we're connected to
 
+static esp_timer_handle_t s_reconnect;
+
+static void reconnect(void *arg)
+{
+    if (esp_wifi_connect() != ESP_OK) {
+        esp_timer_start_once(s_reconnect, RECONNECT_US);
+    }
+}
+
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    static bool lost;
+    static bool lost, told;
+    static sn_limit_t limit;
     if (id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        reconnect(NULL);
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
         memcpy(s_bssid, ((wifi_event_sta_connected_t *)data)->bssid, 6);
-        if (lost) {
+        if (told) {
             sn_event(SN_Q_NETWORK, SN_INFO, "wifi", "Wi-Fi connection restored");
         }
-        lost = false;
+        lost = told = false;
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_up && !lost) { // once per outage, not per retry
-            sn_event(SN_Q_NETWORK, SN_WARNING, "wifi", "Sentinel lost its Wi-Fi connection (reason %d)",
-                     ((wifi_event_sta_disconnected_t *)data)->reason);
+            uint32_t rep;
+            sn_limit_verdict_t v = sn_limit_hit(&limit, 1, sn_uptime(), 0, 3, &rep);
+            if (v == SN_REPORT) {
+                sn_event(SN_Q_NETWORK, SN_WARNING, "wifi", "Sentinel lost its Wi-Fi connection (reason %d)",
+                         ((wifi_event_sta_disconnected_t *)data)->reason);
+            } else if (v == SN_SUMMARY) {
+                sn_event(SN_Q_NETWORK, SN_ALERT, "wifi",
+                         "Sentinel keeps losing its Wi-Fi connection: poor signal, or someone is disturbing your Wi-Fi");
+            }
+            told = v == SN_REPORT;
             lost = true;
         }
         s_up = false;
-        esp_wifi_connect(); // each attempt takes seconds, so this doesn't spin
+        // Not at once: connecting makes the radio leave the channel, and if this was a deauth attack, the
+        // monitor needs a moment on it to count the frames.
+        esp_timer_start_once(s_reconnect, RECONNECT_US);
     }
 }
 
@@ -116,6 +140,8 @@ esp_err_t sn_net_start(void)
 {
     common_init();
     s_netif = esp_netif_create_default_wifi_sta();
+    const esp_timer_create_args_t timer = {.callback = reconnect, .name = "reconnect"};
+    ESP_ERROR_CHECK(esp_timer_create(&timer, &s_reconnect));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_ip, NULL));
 
@@ -156,14 +182,17 @@ esp_err_t sn_net_start_setup(void)
 // Runs in the Wi-Fi task for every management frame on the channel: count and get out.
 static void on_frame(void *buf, wifi_promiscuous_pkt_type_t type)
 {
-    static sn_rate_t own, other;
+    static sn_rate_t own; // apart, so that noise about other networks can't push it out
+    static sn_flood_t others;
     const wifi_promiscuous_pkt_t *p = buf;
     sn_deauth_t d;
     if (type != WIFI_PKT_MGMT || !sn_parse_deauth(p->payload, p->rx_ctrl.sig_len, &d)) {
         return;
     }
     bool ours = memcmp(d.bssid, s_bssid, 6) == 0;
-    if (sn_rate_hit(ours ? &own : &other, sn_uptime(), FLOOD_WINDOW_S, CONFIG_SENTINEL_DEAUTH_LIMIT)) {
+    uint32_t now = sn_uptime();
+    if (ours ? sn_rate_hit(&own, now, FLOOD_WINDOW_S, CONFIG_SENTINEL_DEAUTH_LIMIT)
+             : sn_flood_hit(&others, d.bssid, now, FLOOD_WINDOW_S, CONFIG_SENTINEL_DEAUTH_LIMIT)) {
         sn_guard_deauth(&d, ours);
     }
 }
@@ -177,25 +206,39 @@ bool sn_net_start_monitor(void)
 
 int sn_net_scan(sn_wifi_net_t out[SN_MAX_NETS])
 {
-    static wifi_ap_record_t rec[SN_MAX_NETS];
-    uint16_t n = SN_MAX_NETS;
     if (!s_up || esp_wifi_scan_start(NULL, true) != ESP_OK) {
         return -1;
     }
-    if (esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) { // strongest first; also frees the driver's list
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    n = n < MAX_RECORDS ? n : MAX_RECORDS;
+    wifi_ap_record_t *rec = malloc((n ? n : 1) * sizeof(*rec));
+    if (!rec || esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) { // strongest first; also frees the driver's list
+        free(rec);
+        esp_wifi_clear_ap_list();
         return -1;
     }
     const char *ours = sn_store()->ssid;
-    for (int i = 0; i < n; i++) {
-        size_t len = strnlen((const char *)rec[i].ssid, 32);
-        sn_sanitize(rec[i].ssid, len, out[i].ssid, sizeof(out[i].ssid));
-        memcpy(out[i].bssid, rec[i].bssid, 6);
-        out[i].rssi = rec[i].rssi;
-        out[i].channel = rec[i].primary;
-        out[i].open = rec[i].authmode == WIFI_AUTH_OPEN || rec[i].authmode == WIFI_AUTH_WEP ||
+    int count = 0;
+    // Networks with our name first: in a crowded place, a fake one must not fall off the end of the list.
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n && count < SN_MAX_NETS; i++) {
+            size_t len = strnlen((const char *)rec[i].ssid, 32);
+            bool own = len == strlen(ours) && memcmp(rec[i].ssid, ours, len) == 0;
+            if (own != (pass == 0)) {
+                continue;
+            }
+            sn_wifi_net_t *o = &out[count++];
+            sn_sanitize(rec[i].ssid, len, o->ssid, sizeof(o->ssid));
+            memcpy(o->bssid, rec[i].bssid, 6);
+            o->rssi = rec[i].rssi;
+            o->channel = rec[i].primary;
+            o->open = rec[i].authmode == WIFI_AUTH_OPEN || rec[i].authmode == WIFI_AUTH_WEP ||
                       rec[i].authmode == WIFI_AUTH_OWE;
-        out[i].own = len == strlen(ours) && memcmp(rec[i].ssid, ours, len) == 0;
+            o->own = own;
+        }
     }
-    return n;
+    free(rec);
+    return count;
 }
 #endif

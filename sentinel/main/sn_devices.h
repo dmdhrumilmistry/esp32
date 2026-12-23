@@ -26,10 +26,13 @@ typedef struct {
     sn_dev_live_t live[SN_MAX_DEVICES];
 } sn_devices_t;
 
-// Records a sighting. Returns true if this device was never seen before (table changed).
+typedef enum { SN_SEEN_BEFORE = 0, SN_SEEN_NEW, SN_SEEN_NO_ROOM } sn_seen_t;
+
+// Records a sighting. SN_SEEN_NEW: never seen before (table changed). SN_SEEN_NO_ROOM: not in the table,
+// which is full of reviewed devices.
 // While learning, new devices are stored as known. When the table is full the unreviewed device seen
 // longest ago is replaced; reviewed ones never are, so an attacker cycling MACs can't push them out.
-bool sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t now, bool learning);
+sn_seen_t sn_dev_seen(sn_devices_t *d, const uint8_t mac[6], uint32_t ip, uint32_t now, bool learning);
 
 int sn_dev_find(const sn_devices_t *d, const uint8_t mac[6]); // index or -1
 int sn_dev_count(const sn_devices_t *d, uint8_t state);
