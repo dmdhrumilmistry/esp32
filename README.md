@@ -1,5 +1,8 @@
 # p2ptun: serverless WireGuard access to your LAN through an ESP32
 
+> Also in this repository: [**Sentinel**](sentinel/README.md), a separate ESP32 firmware that watches your
+> network for attacks, alerts your phone and answers questions from an AI assistant.
+
 Plug an ESP32 into a network you own and reach that LAN from anywhere over a **direct,
 peer-to-peer WireGuard tunnel**, from **Windows, macOS, Linux, Android or iOS** using the official
 WireGuard apps. You don't run a server or hold a cloud account. A small **web UI on the device**

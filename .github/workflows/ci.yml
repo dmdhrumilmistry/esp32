@@ -42,3 +42,48 @@ jobs:
             firmware/build/bootloader/bootloader.bin
             firmware/build/partition_table/partition-table.bin
             firmware/build/flasher_args.json
+
+  sentinel-core:
+    name: Sentinel core tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libcjson-dev
+      - run: make -C sentinel/tests/host
+      - run: python3 sentinel/tests/test_core.py -v
+
+  sentinel-firmware:
+    name: Sentinel firmware build and emulator tests
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.3.2
+    defaults:
+      run:
+        shell: bash
+        working-directory: sentinel
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory '*'
+      - name: Build for the board
+        run: . $IDF_PATH/export.sh && idf.py set-target esp32 build
+      - name: Build for the emulator
+        run: |
+          . $IDF_PATH/export.sh
+          python3 tests/test_emulator.py cert
+          idf.py -B build-emulator -D SDKCONFIG=build-emulator/sdkconfig \
+            -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
+      - name: Boot it in QEMU and attack it
+        run: |
+          apt-get update && apt-get install -y libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0
+          python3 $IDF_PATH/tools/idf_tools.py install qemu-xtensa
+          . $IDF_PATH/export.sh
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -r tests/requirements.txt
+          command -v qemu-system-xtensa  # the test skips itself without QEMU: fail instead
+          /tmp/venv/bin/python tests/test_emulator.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-firmware
+          path: |
+            sentinel/build/sentinel.bin
+            sentinel/build/bootloader/bootloader.bin
+            sentinel/build/partition_table/partition-table.bin
+            sentinel/build/flasher_args.json

@@ -1,0 +1,36 @@
+menu "Sentinel"
+
+config SENTINEL_LEARN_S
+    int "Learning period after first setup (seconds)"
+    default 600
+    help
+        Devices and access points seen during this time are trusted without an alert.
+
+config SENTINEL_SCAN_S
+    int "Seconds between LAN and Wi-Fi scans"
+    default 300
+    range 30 3600
+
+config SENTINEL_DEAUTH_LIMIT
+    int "Deauthentication frames within 10 seconds that count as an attack"
+    default 20
+    range 5 1000
+    help
+        Access points send a few of these normally; attack tools send dozens per second.
+
+config SENTINEL_HOSTNAME
+    string "mDNS hostname (http://<name>.local)"
+    default "sentinel"
+
+config SENTINEL_RESET_GPIO
+    int "Factory-reset button (hold LOW for 5 s while running)"
+    default 0
+
+config SENTINEL_EMULATOR
+    bool "Build for QEMU (Ethernet instead of Wi-Fi)"
+    default n
+    help
+        For the automated tests only: no Wi-Fi monitoring, and first-time setup runs on the
+        emulated Ethernet instead of the password-protected setup Wi-Fi.
+
+endmenu
