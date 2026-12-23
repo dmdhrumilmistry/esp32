@@ -76,7 +76,10 @@ jobs:
           apt-get update && apt-get install -y libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0
           python3 $IDF_PATH/tools/idf_tools.py install qemu-xtensa
           . $IDF_PATH/export.sh
-          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -r tests/requirements.txt
+          # The container's Python 3.10 is too old for the MCP client.
+          pip install uv
+          uv venv --python 3.12 /tmp/venv
+          uv pip install --python /tmp/venv/bin/python -r tests/requirements.txt
           command -v qemu-system-xtensa  # the test skips itself without QEMU: fail instead
           /tmp/venv/bin/python tests/test_emulator.py -v
       - uses: actions/upload-artifact@v4

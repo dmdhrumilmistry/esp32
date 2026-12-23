@@ -8,7 +8,8 @@ Build first:
     python3 tests/test_emulator.py cert
     idf.py -B build-emulator -D SDKCONFIG=build-emulator/sdkconfig \\
         -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
-Needs qemu-system-xtensa (idf_tools.py install qemu-xtensa), esptool and `pip install mcp`.
+Needs a recent Python, `pip install -r tests/requirements.txt` and qemu-system-xtensa
+(idf_tools.py install qemu-xtensa).
 """
 import asyncio
 import http.client
