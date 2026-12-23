@@ -513,6 +513,7 @@ void wireguard_start_session(struct wireguard_peer *peer, bool initiator) {
 	handshake->remote_index = 0;
 	handshake->local_index = 0;
 	handshake->valid = false;
+	peer->unanswered_initiations = 0; // p2ptun patch
 
 	add_new_keypair(peer, new_keypair);
 }

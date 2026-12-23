@@ -28,6 +28,9 @@ Upstream: https://github.com/trombik/esp_wireguard @ `9217c5be0836e908005301ad2c
    peer that had left could be reported as up forever.
 8. **Bug fixes in `wireguard.c`:** the initiation rate limit compared its timestamps the wrong way round, so
    it never limited anything; the search for an unused session index only considered the last peer.
+9. **Bug fix, giving up:** after `wireguardif_connect()`, upstream sent a handshake every 5 s forever if the peer
+   had left. It now stops after 90 s without an answer (`REKEY_ATTEMPT_TIME`, as in standard WireGuard), and
+   starts again when the peer connects or `wireguardif_connect()` is called again.
 
 lwIP's `netif->state` holds this component's data, so ESP-IDF must keep its own pointer elsewhere. That
 needs `CONFIG_LWIP_PPP_SUPPORT=y` (or a network bridge), otherwise `netif_add()` crashes.

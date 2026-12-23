@@ -673,6 +673,9 @@ static err_t wireguard_start_handshake(struct netif *netif, struct wireguard_pee
 		pbuf_free(pbuf);
 		peer->send_handshake = false;
 		peer->last_initiation_tx = wireguard_sys_now();
+		if (peer->unanswered_initiations < UINT8_MAX) {
+			peer->unanswered_initiations++; // p2ptun patch
+		}
 		memcpy(peer->handshake_mac1, msg.mac1, WIREGUARD_COOKIE_LEN);
 		peer->handshake_mac1_valid = true;
 	}
@@ -708,6 +711,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
 		if (!ip_addr_isany(&peer->connect_ip) && (peer->connect_port > 0)) {
 			// Set the flag that we want to try connecting
 			peer->active = true;
+			peer->unanswered_initiations = 0; // p2ptun patch
 			peer->ip = peer->connect_ip;
 			peer->port = peer->connect_port;
 			result = ERR_OK;
@@ -841,7 +845,9 @@ static bool should_send_initiation(struct wireguard_peer *peer) {
 			result = true;
 		} else if (peer->curr_keypair.valid && !peer->curr_keypair.initiator && wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME - peer->keepalive_interval)) {
 			result = true;
-		} else if (!peer->curr_keypair.valid && peer->active) {
+		} else if (!peer->curr_keypair.valid && peer->active &&
+				// p2ptun patch: give up on a peer that left, until it connects or wireguardif_connect() is called again
+				peer->unanswered_initiations < REKEY_ATTEMPT_TIME / REKEY_TIMEOUT) {
 			result = true;
 		}
 	}
