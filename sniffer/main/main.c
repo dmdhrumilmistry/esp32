@@ -15,6 +15,7 @@
 #define QUEUE_BYTES (32 * 1024)
 #define MAX_FRAME 1536 // the Wi-Fi driver's receive buffers hold 1600 bytes including its own header
 #define MAX_RECORD (MAX_FRAME + 16)
+#define RESERVE 512 // of the queue, for status records: when it overflows, they report the loss
 #define MIN_TURN_MS 1000 // Wi-Fi and Bluetooth take turns of at least this long
 
 static RingbufHandle_t s_queue;
@@ -30,6 +31,9 @@ static atomic_uint s_wifi_heard, s_ble_heard, s_lost;
 static uint8_t *start(char type, size_t body)
 {
     void *p;
+    if (type != 'S' && xRingbufferGetCurFreeSize(s_queue) < 9 + body + RESERVE) {
+        return NULL;
+    }
     if (xRingbufferSendAcquire(s_queue, &p, 9 + body, 0) != pdTRUE) {
         return NULL;
     }
@@ -191,6 +195,7 @@ void app_main(void)
     ESP_ERROR_CHECK(xTaskCreate(writer_task, "writer", 3072, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     check("Radio start-up", radio_init());
     send_hello();
+    vTaskPrioritySet(NULL, 7); // above the writer: commands and status must get through when everything is busy
     for (;;) {
         if (!s_running) {
             wait_ms(1000, 255);
