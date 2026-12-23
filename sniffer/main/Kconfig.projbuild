@@ -1,0 +1,13 @@
+menu "Sniffer"
+
+config SNIFFER_BAUD
+    int "Serial speed after start-up"
+    default 921600
+    help
+        Must match the --baud option of sniff.py. Most USB chips on ESP32 boards manage 921600.
+
+config SNIFFER_EMULATOR
+    bool "Made-up radio traffic, for tests in QEMU"
+    default n
+
+endmenu
