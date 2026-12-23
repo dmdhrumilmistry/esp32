@@ -97,8 +97,15 @@ esp_err_t p2p_config_load(void)
     if (s_cfg.relays[0] == '\0') {
         strlcpy(s_cfg.relays, CONFIG_P2PTUN_RELAYS, sizeof(s_cfg.relays));
     }
-    s_cfg.admin_set = get_blob(h, "adm_salt", s_cfg.admin_salt, 16) == ESP_OK &&
-                      get_blob(h, "adm_hash", s_cfg.admin_hash, 32) == ESP_OK;
+    uint8_t admin[48];
+    if (get_blob(h, "admin", admin, sizeof(admin)) == ESP_OK) {
+        memcpy(s_cfg.admin_salt, admin, 16);
+        memcpy(s_cfg.admin_hash, admin + 16, 32);
+        s_cfg.admin_set = true;
+    } else { // written by older firmware
+        s_cfg.admin_set = get_blob(h, "adm_salt", s_cfg.admin_salt, 16) == ESP_OK &&
+                          get_blob(h, "adm_hash", s_cfg.admin_hash, 32) == ESP_OK;
+    }
 
     if (get_blob(h, "peers2", s_cfg.peers, sizeof(s_cfg.peers)) != ESP_OK) {
         memset(s_cfg.peers, 0, sizeof(s_cfg.peers));
@@ -145,11 +152,17 @@ esp_err_t p2p_config_save_wifi(const char *ssid, const char *pass)
 
 esp_err_t p2p_config_save_admin(const uint8_t salt[16], const uint8_t hash[32])
 {
-    memcpy(s_cfg.admin_salt, salt, 16);
-    memcpy(s_cfg.admin_hash, hash, 32);
-    s_cfg.admin_set = true;
-    esp_err_t err = commit("adm_salt", salt, 16, NULL);
-    return err == ESP_OK ? commit("adm_hash", hash, 32, NULL) : err;
+    // One blob: losing power between two writes would leave a password that never matches.
+    uint8_t admin[48];
+    memcpy(admin, salt, 16);
+    memcpy(admin + 16, hash, 32);
+    esp_err_t err = commit("admin", admin, sizeof(admin), NULL);
+    if (err == ESP_OK) {
+        memcpy(s_cfg.admin_salt, salt, 16);
+        memcpy(s_cfg.admin_hash, hash, 32);
+        s_cfg.admin_set = true;
+    }
+    return err;
 }
 
 esp_err_t p2p_config_save_relays(const char *relays)

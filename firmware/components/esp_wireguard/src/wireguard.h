@@ -74,6 +74,7 @@ extern "C" {
 #define REKEY_AFTER_TIME			(120)
 #define REJECT_AFTER_TIME			(180)
 #define REKEY_TIMEOUT				(5)
+#define REKEY_ATTEMPT_TIME			(90) // p2ptun patch
 #define KEEPALIVE_TIMEOUT			(10)
 
 struct wireguard_keypair {
@@ -174,6 +175,9 @@ struct wireguard_peer {
 
 	// We set this flag on RX/TX of packets if we think that we should initiate a new handshake
 	bool send_handshake;
+
+	// p2ptun patch: initiations sent since the last session started or the application asked to connect
+	uint8_t unanswered_initiations;
 };
 
 struct wireguard_device {

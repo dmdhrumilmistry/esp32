@@ -36,14 +36,20 @@ except ImportError:  # pragma: no cover
 DEFAULT_STUN = ["stun.l.google.com:19302", "stun.cloudflare.com:3478"]
 DEFAULT_PORT = 51821
 DEFAULT_IFACE = "p2ptun0"
+STALE_S = 180  # WireGuard renews a live session every 2 minutes
+
+
+def printable(s) -> str:
+    """Relays and devices choose some of the text we show: no terminal escape sequences."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(s))
 
 
 def log(*a):
-    print("[p2ptun]", *a, flush=True)
+    print("[p2ptun]", *map(printable, a), flush=True)
 
 
 def die(msg: str, code: int = 1):
-    print(f"error: {msg}", file=sys.stderr)
+    print(f"error: {printable(msg)}", file=sys.stderr)
     sys.exit(code)
 
 # ---------------------------------------------------------------------------
@@ -68,6 +74,8 @@ def require_joined(cfg: dict):
     for k in ("private_key", "address", "device", "relays"):
         if k not in cfg:
             die("config incomplete; authorize this key in the device web UI and run `p2ptun.py join '<json>'`")
+    # Files written by older versions weren't checked when they were saved.
+    cfg["address"], cfg["device"] = proto.check_address(cfg["address"]), proto.check_device(cfg["device"])
 
 
 def cmd_genkey(args):
@@ -88,16 +96,12 @@ def cmd_join(args):
     path = Path(args.config)
     cfg = load_cfg(path)
     blob = json.loads(args.blob)
-    dev = blob.get("device", {})
-    proto.unb64(dev["wg_pub"], 32)
-    bytes.fromhex(dev["nostr_pub"])
-    if len(dev["nostr_pub"]) != 64:
-        die("bad device nostr_pub")
-    if not blob.get("relays"):
+    if not isinstance(blob, dict) or not blob.get("relays"):
         die("config has no relays")
-    cfg.update({"name": blob.get("name", ""), "address": blob["address"], "device": dev, "relays": blob["relays"]})
+    dev, address = proto.check_device(blob.get("device")), proto.check_address(blob.get("address"))
+    cfg.update({"name": str(blob.get("name", "")), "address": address, "device": dev, "relays": blob["relays"]})
     save_cfg(path, cfg)
-    log(f"joined device {dev['wg_pub'][:12]}… as {blob['address']}; LAN routes: {', '.join(dev.get('routes', [])) or 'none'}")
+    log(f"joined device {dev['wg_pub'][:12]}… as {address}; LAN routes: {', '.join(dev.get('routes', [])) or 'none'}")
     log("next: sudo python3 p2ptun.py up   (Linux)   or   python3 p2ptun.py resolve   (other OS)")
 
 # ---------------------------------------------------------------------------
@@ -193,9 +197,9 @@ async def pair_with(invite: dict, priv: bytes, timeout: float = 25.0) -> dict:
             return None
         if m.get("t") == "pair-error":
             raise RuntimeError(f"pairing refused by the device: {m.get('error', 'unknown reason')}")
-        if m.get("t") == "paired" and re.fullmatch(r"\d+\.\d+\.\d+\.\d+/32", str(m.get("address", ""))):
-            return m
-        return None
+        if m.get("t") != "paired":
+            return None
+        return {**m, "address": proto.check_address(m.get("address"))}
     return await exchange(invite["cfg"], key, msg, accept, timeout,
                           "no answer from the device (offline? invite expired or already used?)")
 
@@ -215,13 +219,13 @@ def discover(port: int, stun: list[str]) -> tuple[str, str]:
     return f"{ip}:{mport}", lan
 
 
-def pick_endpoint(ack: dict, my_ep: str) -> str:
+def pick_endpoint(ack: dict, my_ep: str, away: bool = False) -> str:
     dev_ep, dev_lan = ack.get("ep") or "", ack.get("lan") or ""
     my_ip = my_ep.rpartition(":")[0]
     # Same public IP as the device => same network; most routers can't hairpin, so use the LAN
     # address. pub_ip comes from the device's STUN (works when ep is a DDNS name, too).
     dev_pub_ip = ack.get("pub_ip") or dev_ep.rpartition(":")[0]
-    if dev_lan and my_ip and dev_pub_ip == my_ip:
+    if dev_lan and my_ip and dev_pub_ip == my_ip and not away:
         log("device is behind the same NAT; using its LAN address")
         proto.parse_endpoint(dev_lan)
         return dev_lan
@@ -231,15 +235,23 @@ def pick_endpoint(ack: dict, my_ep: str) -> str:
     return dev_ep
 
 
-def knock(cfg: dict, args) -> tuple[str, str, str]:
-    my_ep, lan = discover(args.port, args.stun)
-    log(f"my public endpoint {my_ep} (LAN {lan})")
-    ack = asyncio.run(rendezvous(cfg, my_ep, lan))
-    ep = pick_endpoint(ack, my_ep)
+def knock(cfg: dict, args, timeout: float = 25.0) -> tuple[str, str, bool]:
+    """Returns (endpoint, via, lan): lan = we're on the device's own network and use its LAN address."""
+    my_ep, my_lan = discover(args.port, args.stun)
+    log(f"my public endpoint {my_ep} (LAN {my_lan})")
+    ack = asyncio.run(rendezvous(cfg, my_ep, my_lan, timeout))
+    ep = pick_endpoint(ack, my_ep, getattr(args, "away", False))
     via = ack.get("via", "stun")
     how = "router port mapping" if via in ("upnp", "natpmp") else "manual endpoint" if via == "manual" else "hole punching"
     log(f"device answered: {ack.get('ep') or '?'} via {how} → using {ep}")
-    return ep, my_ep, lan, via
+    return ep, via, ep == ack.get("lan")
+
+
+def allowed_ips(cfg: dict, lan: bool) -> list[str]:
+    """On the device's own network its LAN is reachable directly. Routing it into the tunnel would cut
+    this computer off from the LAN, and from the device's own address."""
+    dev = cfg["device"]
+    return [dev["tunnel_ip"] + "/32"] + ([] if lan else dev["routes"])
 
 # ---------------------------------------------------------------------------
 # Linux WireGuard plumbing
@@ -249,24 +261,53 @@ def sh(*argv: str, input: str | None = None, check: bool = True):
     return subprocess.run(argv, input=input, text=True, check=check, capture_output=True)
 
 
-def wg_up(cfg: dict, iface: str, port: int, endpoint: str):
-    dev = cfg["device"]
-    allowed = [dev["tunnel_ip"] + "/32"] + dev.get("routes", [])
-    sh("ip", "link", "del", "dev", iface, check=False)
-    sh("ip", "link", "add", "dev", iface, "type", "wireguard")
-    sh("wg", "set", iface, "listen-port", str(port), "private-key", "/dev/stdin", input=cfg["private_key"] + "\n")
-    sh("wg", "set", iface, "peer", dev["wg_pub"], "endpoint", endpoint,
-       "allowed-ips", ",".join(allowed), "persistent-keepalive", "25")
-    sh("ip", "address", "add", cfg["address"], "dev", iface)
-    sh("ip", "link", "set", "mtu", "1420", "up", "dev", iface)
-    for net in allowed:
-        sh("ip", "route", "replace", net, "dev", iface)
-    log(f"{iface} up: {cfg['address']} → device {dev['tunnel_ip']}, routes {', '.join(allowed)}")
+class Tunnel:
+    def __init__(self, cfg: dict, iface: str, port: int):
+        self.cfg, self.iface, self.port, self.routes = cfg, iface, port, set()
+
+    def up(self, endpoint: str, lan: bool):
+        sh("ip", "link", "add", "dev", self.iface, "type", "wireguard")
+        sh("wg", "set", self.iface, "listen-port", str(self.port), "private-key", "/dev/stdin",
+           input=self.cfg["private_key"] + "\n")
+        self.set_peer(endpoint, lan)
+        sh("ip", "address", "add", self.cfg["address"], "dev", self.iface)
+        sh("ip", "link", "set", "mtu", "1420", "up", "dev", self.iface)
+        self.set_routes(lan)
+        log(f"{self.iface} up: {self.cfg['address']} → device {self.cfg['device']['tunnel_ip']}")
+
+    def set_peer(self, endpoint: str, lan: bool):
+        sh("wg", "set", self.iface, "peer", self.cfg["device"]["wg_pub"], "endpoint", endpoint,
+           "allowed-ips", ",".join(allowed_ips(self.cfg, lan)), "persistent-keepalive", "25")
+
+    def set_routes(self, lan: bool):
+        want = set(allowed_ips(self.cfg, lan))
+        for net in self.routes - want:
+            sh("ip", "route", "del", net, "dev", self.iface, check=False)
+        self.routes &= want
+        for net in sorted(want - self.routes):
+            # "add", not "replace": that would delete this computer's own route to a network with the same addresses.
+            r = sh("ip", "route", "add", net, "dev", self.iface, check=False)
+            if r.returncode == 0:
+                self.routes.add(net)
+                log(f"route {net} → {self.iface}")
+            else:
+                log(f"no route for {net}: this computer already uses these addresses ({r.stderr.strip()})")
+
+    def reknock(self, args):
+        """Finds the device again. Our own address may have changed too (sleep, another network)."""
+        sh("wg", "set", self.iface, "listen-port", "0")  # frees our port for STUN; 0 = any other port
+        try:
+            ep, _, lan = knock(self.cfg, args, timeout=15)
+        finally:
+            sh("wg", "set", self.iface, "listen-port", str(self.port))
+        self.set_peer(ep, lan)
+        self.set_routes(lan)
+        return ep
 
 
 def wg_down(iface: str):
-    sh("ip", "link", "del", "dev", iface, check=False)
-    log(f"{iface} removed")
+    if sh("ip", "link", "del", "dev", iface, check=False).returncode == 0:
+        log(f"{iface} removed")
 
 
 def last_handshake(iface: str, peer: str) -> int:
@@ -290,41 +331,40 @@ def cmd_up(args):
     require_joined(cfg)
     dev_pub = cfg["device"]["wg_pub"]
 
-    ep, my_ep, lan, _ = knock(cfg, args)
-    wg_up(cfg, args.iface, args.port, ep)
-
     stop = False
 
     def on_sig(*_):
         nonlocal stop
         stop = True
+
+    wg_down(args.iface)  # left over from a crash; it would keep the port busy
+    ep, _, lan = knock(cfg, args)
     signal.signal(signal.SIGINT, on_sig)
     signal.signal(signal.SIGTERM, on_sig)
-
+    tunnel = Tunnel(cfg, args.iface, args.port)
     started, connected, last_knock = time.time(), False, time.time()
     try:
+        tunnel.up(ep, lan)
         while not stop:
             time.sleep(2)
             hs = last_handshake(args.iface, dev_pub)
             age = time.time() - hs if hs else None
-            if hs and not connected:
-                connected = True
+            alive = age is not None and age < STALE_S
+            if alive and not connected:
                 log(f"connected ✔  try: ping {cfg['device']['tunnel_ip']}   (Ctrl+C to disconnect)")
-            if not hs and not connected and time.time() - started > 30:
+            connected = alive
+            if not hs and time.time() - started > 30:
                 log("no handshake after 30 s: both sides may be behind symmetric NAT or UDP is blocked")
                 started = time.time()
-            # Stale session (device rebooted / NAT changed / we were blocked): re-knock.
-            # Our own NAT mapping is kept alive by keepalives, so the original endpoint is reused.
-            if (age is None or age > 180) and time.time() - last_knock > 60:
-                connected = False
+            # Stale session (device rebooted, we slept or changed networks, we were blocked): knock again.
+            if not alive and time.time() - last_knock > 60:
                 last_knock = time.time()
                 try:
-                    ack = asyncio.run(rendezvous(cfg, my_ep, lan, timeout=15))
-                    new_ep = pick_endpoint(ack, my_ep)
-                    sh("wg", "set", args.iface, "peer", dev_pub, "endpoint", new_ep)
-                    log(f"re-knocked, device at {new_ep}")
+                    log(f"re-knocked, device at {tunnel.reknock(args)}")
                 except SystemExit:
                     log("device did not answer the re-knock (blocked or offline); retrying in 60 s")
+                except Exception as e:  # no network yet, DNS down, …: the next attempt may work
+                    log(f"re-knock failed ({explain(e)}); retrying in 60 s")
     finally:
         wg_down(args.iface)
 
@@ -332,11 +372,14 @@ def cmd_up(args):
 def cmd_resolve(args):
     cfg = load_cfg(Path(args.config))
     require_joined(cfg)
-    ep, _, _, via = knock(cfg, args)
+    ep, via, lan = knock(cfg, args)
     dev = cfg["device"]
-    allowed = ", ".join([dev["tunnel_ip"] + "/32"] + dev.get("routes", []))
-    direct = via in proto.DIRECT_VIA
-    head = ("# The device is directly reachable: this config keeps working until its public address changes.\n"
+    allowed = ", ".join(allowed_ips(cfg, lan))
+    direct = lan or via in proto.DIRECT_VIA
+    if lan:
+        log("this config only works on the device's own network; for use elsewhere, run this again with --away")
+    head = ("# Works only on the device's own network. For use elsewhere, run `p2ptun.py resolve --away`.\n" if lan else
+            "# The device is directly reachable: this config keeps working until its public address changes.\n"
             if direct else
             f"# Hole punching: import into WireGuard within ~30 s; ListenPort MUST stay {args.port}.\n")
     listen = "" if direct else f"ListenPort = {args.port}\n"
@@ -390,6 +433,12 @@ def cmd_show(args):
     print(proto.b64(proto.wg_pubkey(proto.unb64(cfg["private_key"], 32))))
 
 
+def explain(e: Exception) -> str:
+    if isinstance(e, subprocess.CalledProcessError):
+        return f"`{' '.join(e.cmd[:3])} …` failed: {(e.stderr or '').strip() or e.returncode}"
+    return str(e) or type(e).__name__
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-c", "--config", default="p2ptun.json", help="client config file (default ./p2ptun.json)")
@@ -405,13 +454,19 @@ def main():
         if name == "up":
             p.add_argument("--iface", default=DEFAULT_IFACE)
         else:
+            p.add_argument("--away", action="store_true", help="use the device's public address even when on its network")
             p.add_argument("-o", "--out", help="write the config to this file (mode 600) instead of printing it")
     pr = sub.add_parser("pair", help="pair using an invite link/QR from the device web UI")
     pr.add_argument("invite", help="the invite link (https://…#p2ptun=…) or its p2ptun= value")
     sub.add_parser("pubkey", help="print this client's public key")
     args = ap.parse_args()
-    {"genkey": cmd_genkey, "join": cmd_join, "up": cmd_up, "resolve": cmd_resolve, "pubkey": cmd_show,
-     "pair": cmd_pair}[args.cmd](args)
+    try:
+        {"genkey": cmd_genkey, "join": cmd_join, "up": cmd_up, "resolve": cmd_resolve, "pubkey": cmd_show,
+         "pair": cmd_pair}[args.cmd](args)
+    except (ValueError, KeyError, RuntimeError, OSError, subprocess.CalledProcessError) as e:
+        die(explain(e))
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 if __name__ == "__main__":

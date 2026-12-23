@@ -426,6 +426,7 @@ esp_err_t p2p_signal_start(void)
             .buffer_size = 1536,
             .task_stack = 6144,
             .reconnect_timeout_ms = 10000,
+            .enable_close_reconnect = true, // relays also close cleanly (restarts, idle limits)
             .network_timeout_ms = 10000,
         };
         r->client = esp_websocket_client_init(&cfg);
@@ -438,6 +439,8 @@ esp_err_t p2p_signal_start(void)
     }
     return s_nrelays ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
+
+const char *p2p_signal_relay(int i) { return i >= 0 && i < s_nrelays ? s_relays[i].url : NULL; }
 
 bool p2p_signal_relays_json(char *out, size_t len)
 {

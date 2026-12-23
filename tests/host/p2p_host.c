@@ -25,6 +25,7 @@
 #include "p2p_stun.h"
 #include "p2p_portmap_proto.h"
 #include "p2p_acl.h"
+#include "p2p_guess.h"
 #include "p2p_wol.h"
 
 static int urandom(void *ctx, unsigned char *out, size_t len)
@@ -251,6 +252,14 @@ int main(int argc, char **argv)
         p2p_wol_packet(mac, pkt);
         p2p_hex_encode(pkt, sizeof(pkt), h);
         printf("%s %s\n", norm, h);
+    } else if (!strcmp(cmd, "guess")) { // stdin: ip now correct; prints seconds locked before the try
+        static p2p_guess_t g;
+        unsigned ip, now, wait;
+        int correct;
+        while (scanf("%u %u %d", &ip, &now, &correct) == 3) {
+            if (!(wait = p2p_guess_locked(&g, ip, now))) p2p_guess_result(&g, ip, now, correct);
+            printf("%u\n", wait);
+        }
     } else if (!strcmp(cmd, "private") && argc == 3) {
         unsigned a, b, c, d;
         if (sscanf(argv[2], "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 2;

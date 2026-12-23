@@ -8,8 +8,9 @@
 #define P2P_TOKEN_HEX_LEN 64
 
 esp_err_t p2p_auth_set_password(const char *password); // hashes + stores, invalidates sessions
-// Returns true if correct. Applies a lockout after repeated failures (*locked_s = seconds left).
-bool p2p_auth_check_password(const char *password, int *locked_s);
+// Returns true if correct. Repeated failures lock out the client address (*locked_s = seconds left).
+// *failures: how many there were in the last hour from all addresses, 0 if this try wasn't even checked.
+bool p2p_auth_check_password(const char *password, uint32_t client_ip, int *locked_s, uint32_t *failures);
 
 bool p2p_auth_new_session(char token[P2P_TOKEN_HEX_LEN + 1]);
 bool p2p_auth_session_valid(const char *token); // also refreshes idle timeout

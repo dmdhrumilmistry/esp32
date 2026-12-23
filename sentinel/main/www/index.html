@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinel</title>
+<style>
+:root{--bg:#f5f6f4;--card:#fff;--fg:#1c211d;--mute:#5f6b62;--line:#dfe3de;--acc:#1f6f4a;--on:#fff;--warn:#9a5b00;--bad:#b3261e;--tint:#edf3ef}
+@media (prefers-color-scheme:dark){:root{--bg:#121512;--card:#1a1e1b;--fg:#e4e9e5;--mute:#98a49b;--line:#2c332e;--acc:#6fcf9f;--on:#0d1a13;--warn:#f0b35a;--bad:#ff8a80;--tint:#202823}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 56px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 4px}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.narrow{max-width:420px;margin:32px auto}
+.mute{color:var(--mute);font-size:14px;margin:0 0 12px}
+.item{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.item>div:first-child{flex:1;min-width:210px;overflow-wrap:anywhere}
+.sub{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.sev{font-weight:600}.sev.alert{color:var(--bad)}.sev.warning{color:var(--warn)}
+#headline{font-size:22px;font-weight:600;line-height:1.3;margin:0 0 6px}
+#headline.alert{color:var(--bad)}#headline.warning{color:var(--warn)}#headline.info{color:var(--acc)}
+label{display:block;font-size:14px;margin:12px 0 4px}
+input{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+button{padding:9px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:15px;cursor:pointer}
+button.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.item .row{margin-top:0}
+.msg{font-size:14px;margin-top:10px;min-height:1px}.msg.bad{color:var(--bad)}.msg.good{color:var(--acc)}
+pre{background:var(--tint);border-radius:8px;padding:12px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Sentinel</h1><button id="logout" hidden>Log out</button></header>
+
+<section id="v-setup" class="card narrow" hidden>
+  <h2>Set up Sentinel</h2>
+  <p class="mute">Choose the Wi-Fi network it should watch.</p>
+  <form id="f-setup">
+    <label for="ssid">Wi-Fi name (2.4 GHz)</label><input id="ssid" name="ssid" required maxlength="32" autocomplete="off">
+    <label for="wpass">Wi-Fi password</label><input id="wpass" name="wifi_pass" type="password" maxlength="63" autocomplete="off">
+    <label for="apass">New admin password (at least 10 characters)</label><input id="apass" name="admin_pass" type="password" required minlength="10" maxlength="128" autocomplete="new-password">
+    <div class="row"><button class="main">Save and restart</button></div><div class="msg" role="status"></div>
+  </form>
+</section>
+
+<section id="v-login" class="card narrow" hidden>
+  <h2>Log in</h2>
+  <form id="f-login">
+    <label for="pw">Admin password</label><input id="pw" name="password" type="password" required autocomplete="current-password">
+    <div class="row"><button class="main">Log in</button></div><div class="msg" role="status"></div>
+  </form>
+</section>
+
+<div id="v-admin" hidden>
+  <section class="card"><p id="headline"></p><div class="sub" id="facts"></div></section>
+
+  <section class="card"><h2>What happened</h2><p class="mute">Since the last restart, newest first.</p><div id="events"></div>
+    <div class="row"><button id="more" hidden>Show all</button></div></section>
+
+  <section class="card"><h2>Devices</h2><p class="mute">Name the ones you recognise. A device you can't place may be a guest, a gadget, or an intruder.</p><div id="devices"></div></section>
+
+  <section class="card" id="c-wifi"><h2>Access points with your Wi-Fi name</h2><p class="mute">An unknown one that isn't yours may be a fake that collects passwords.</p><div id="aps"></div></section>
+
+  <section class="card"><h2>Alerts on your phone</h2>
+    <p class="mute">Install the free <b>ntfy</b> app, create a private address here, and subscribe to it in the app. A Slack or Discord webhook works too. The service can read these messages, and so can anyone who knows the address.</p>
+    <div class="sub" id="push"></div>
+    <form id="f-alerts"><label for="url">Address</label><input id="url" name="url" maxlength="191" autocomplete="off" placeholder="https://ntfy.sh/…">
+      <div class="row"><button class="main">Save</button><button type="button" id="gen">Create private ntfy address</button><button type="button" id="test">Send test</button><button type="button" id="off">Turn off</button></div><div class="msg" role="status"></div></form></section>
+
+  <section class="card"><h2>Ask an AI about your network</h2>
+    <p class="mute">Lets an assistant such as Claude read this page's information. It can't change anything.</p>
+    <div class="row"><button class="main" id="mcp-on">Create access token</button><button id="mcp-off">Turn off</button></div>
+    <pre id="mcp-out" hidden></pre><div class="msg" id="m-mcp" role="status"></div></section>
+
+  <section class="card"><h2>Settings</h2>
+    <form id="f-ports"><label for="ports">Honeypot ports (up to 4, empty = off)</label><input id="ports" name="ports" maxlength="31" autocomplete="off">
+      <div class="row"><button>Save ports</button></div><div class="msg" role="status"></div></form>
+    <form id="f-pass"><label for="cur">Current admin password</label><input id="cur" name="current" type="password" required autocomplete="current-password">
+      <label for="new">New admin password</label><input id="new" name="new" type="password" required minlength="10" maxlength="128" autocomplete="new-password">
+      <div class="row"><button>Change password</button><button type="button" id="reboot">Restart Sentinel</button></div><div class="msg" role="status"></div></form></section>
+</div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let st = null, all = false, timer = null, portsDirty = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { if (r.status === 401 && path !== "/api/login") load(); throw new Error(j.error || "HTTP " + r.status); }
+  return j;
+}
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+function say(m, text, good) { m.textContent = text; m.className = "msg " + (good ? "good" : "bad"); }
+function button(text, fn) { const b = el("button", text); b.onclick = async () => { b.disabled = true; try { await fn(); await load(); } catch (e) { alert(e.message); } b.disabled = false; }; return b; }
+function item(title, sub, buttons) {
+  const d = el("div", "", "item"), l = el("div"); l.append(title, el("div", sub, "sub")); d.append(l);
+  if (buttons.length) { const r = el("div", "", "row"); r.append(...buttons); d.append(r); }
+  return d;
+}
+function ago(s) { return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago"; }
+
+function render() {
+  const s = st.status, ev = st.log.events, recent = ev.filter(e => s.uptime_s - e.uptime_s < 86400);
+  const alerts = recent.filter(e => e.severity === "alert").length, un = s.devices.unreviewed;
+  const h = $("headline");
+  if (s.sensors.learning_left_s) { h.className = "info"; h.textContent = "Learning what's normal. About " + Math.ceil(s.sensors.learning_left_s / 60) + " min left."; }
+  else if (alerts) { h.className = "alert"; h.textContent = alerts === 1 ? "1 alert in the last 24 hours" : alerts + " alerts in the last 24 hours"; }
+  else if (un) { h.className = "warning"; h.textContent = un === 1 ? "1 new device to review" : un + " new devices to review"; }
+  else { h.className = "info"; h.textContent = "Nothing suspicious"; }
+  $("facts").textContent = [s.network.ssid + " (" + s.network.ip + ")", s.devices.online + " devices online",
+    "Wi-Fi attack detection " + (s.sensors.wifi_monitor ? "on" : "off"), "device watch " + (s.sensors.lan_watch ? "on" : "off"),
+    "honeypot " + (s.sensors.honeypot_ports ? "on port " + s.sensors.honeypot_ports : "off")].join(" · ");
+
+  const eb = $("events"); eb.textContent = "";
+  for (const e of all ? ev : ev.slice(0, 8)) {
+    const t = el("div", e.message, e.severity === "info" ? "" : "sev " + e.severity);
+    eb.append(item(t, (e.unix_time ? new Date(e.unix_time * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : ago(s.uptime_s - e.uptime_s)), []));
+  }
+  if (!ev.length) eb.append(el("p", "Nothing yet.", "mute"));
+  $("more").hidden = all || ev.length <= 8;
+
+  const db = $("devices"); db.textContent = "";
+  const devs = st.lan.devices.sort((a, b) => a.reviewed - b.reviewed || b.online - a.online || a.ip.localeCompare(b.ip, undefined, {numeric: true}));
+  for (const d of devs) {
+    const t = el("div", d.name || (d.reviewed ? "Unnamed device" : "New device"), d.reviewed ? "" : "sev warning");
+    const sub = [d.ip || "no address", d.mac, d.online ? "online" : d.last_seen_s_ago < 0 ? "not seen since restart" : "seen " + ago(d.last_seen_s_ago)];
+    if (d.random_mac) sub.push("private address");
+    db.append(item(t, sub.join(" · "), [
+      button(d.reviewed ? "Rename" : "I know this device", async () => {
+        const name = prompt("Name for " + d.mac + " (up to 16 characters)", d.name); if (name === null) return;
+        await api("/api/device", {action: "review", mac: d.mac, name: name.trim()});
+      }),
+      button("Forget", async () => { if (confirm("Forget this device? You'll be alerted if it shows up again.")) await api("/api/device", {action: "forget", mac: d.mac}); })]));
+  }
+  if (s.devices.reviewed >= s.devices.capacity) db.append(el("p", "The list is full, so new devices can't be reported. Forget the ones you don't need.", "sev warning"));
+  if (!devs.length) db.append(el("p", "No devices found yet.", "mute"));
+
+  const ab = $("aps"), own = st.wifi.networks.filter(n => n.own_network); ab.textContent = "";
+  $("c-wifi").hidden = !s.sensors.wifi_monitor;
+  for (const n of own) {
+    const fake = !n.encrypted && s.network.encrypted;
+    const t = el("div", n.bssid + (n.trusted ? "" : fake ? ": fake, no password" : ": unknown"), n.trusted ? "" : "sev alert");
+    ab.append(item(t, "channel " + n.channel + " · " + n.signal_dbm + " dBm", !fake ? [button(n.trusted ? "Stop trusting" : "This one is mine", () => api("/api/ap", {bssid: n.bssid, trusted: !n.trusted}))] : []));
+  }
+  if (!own.length) ab.append(el("p", "None heard in the last scan.", "mute"));
+
+  const p = s.push_notifications;
+  $("push").textContent = !p.service ? "Off" : "Sending to " + p.service + (p.last_result ? p.last_result === "ok" ? ". Last message delivered." : ". Last message failed: " + p.last_result : "");
+  $("test").hidden = $("off").hidden = !p.service;
+  if (!portsDirty) $("ports").value = s.sensors.honeypot_ports;
+  $("mcp-on").textContent = st.mcp ? "Replace access token" : "Create access token"; $("mcp-off").hidden = !st.mcp;
+}
+async function load() {
+  clearTimeout(timer);
+  try {
+    st = await api("/api/state");
+    for (const v of ["setup", "login", "admin"]) $("v-" + v).hidden = v !== st.mode;
+    $("logout").hidden = st.mode !== "admin";
+    if (st.mode === "admin") render();
+  } catch (e) {}
+  if (!st || st.mode === "admin") timer = setTimeout(load, 10000);
+}
+function form(id, fn) {
+  $(id).onsubmit = async (ev) => {
+    ev.preventDefault(); const f = ev.target, m = f.querySelector(".msg"), b = f.querySelector("button"); b.disabled = true;
+    try { say(m, await fn(Object.fromEntries(new FormData(f)), f) || "", true); } catch (e) { say(m, e.message); }
+    b.disabled = false;
+  };
+}
+form("f-setup", async (v) => { await api("/api/setup", v); return "Saved. Rejoin your normal Wi-Fi and open http://sentinel.local/"; });
+form("f-login", async (v, f) => { await api("/api/login", v); f.reset(); await load(); });
+form("f-alerts", async (v, f) => { v.url = v.url.trim(); if (!v.url) throw new Error("Enter an address first"); await api("/api/alerts", {url: v.url}); await load(); return "Saved. Send a test to check it."; });
+form("f-ports", async (v) => { await api("/api/honeypot", v); portsDirty = false; await load(); return "Saved."; });
+form("f-pass", async (v, f) => { await api("/api/password", v); f.reset(); setTimeout(load, 1500); return "Changed. Please log in again."; });
+$("ports").oninput = () => { portsDirty = true; };
+$("gen").onclick = () => { $("url").value = "https://ntfy.sh/sentinel-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join(""); say($("f-alerts").querySelector(".msg"), "Subscribe to this address in the ntfy app, then press Save.", true); };
+$("test").onclick = async () => { const m = $("f-alerts").querySelector(".msg"); try { await api("/api/alerts", {test: true}); say(m, "Test sent. It should arrive within a few seconds.", true); setTimeout(load, 5000); } catch (e) { say(m, e.message); } };
+$("off").onclick = async () => { if (!confirm("Turn off alerts on your phone?")) return; const m = $("f-alerts").querySelector(".msg"); try { await api("/api/alerts", {url: ""}); $("url").value = ""; say(m, "Alerts are off.", true); load(); } catch (e) { say(m, e.message); } };
+$("mcp-on").onclick = async () => {
+  if (st.mcp && !confirm("Replace the token? Assistants using the old one lose access.")) return;
+  try { const r = await api("/api/mcp-token", {enabled: true}); $("mcp-out").hidden = false;
+    $("mcp-out").textContent = "claude mcp add --transport http sentinel http://" + location.host + "/mcp --header \"Authorization: Bearer " + r.token + "\"";
+    say($("m-mcp"), "Run this command where you use Claude Code. The token is shown only once.", true); load(); } catch (e) { say($("m-mcp"), e.message); }
+};
+$("mcp-off").onclick = async () => { try { await api("/api/mcp-token", {enabled: false}); $("mcp-out").hidden = true; say($("m-mcp"), "AI access is off.", true); load(); } catch (e) { say($("m-mcp"), e.message); } };
+$("more").onclick = () => { all = true; render(); };
+$("reboot").onclick = async () => { if (confirm("Restart Sentinel? The event list is cleared.")) try { await api("/api/reboot", {ok: true}); } catch (e) { alert(e.message); } };
+$("logout").onclick = async () => { try { await api("/api/logout", {ok: true}); } catch (e) {} load(); };
+load();
+</script>
+</body>
+</html>

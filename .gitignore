@@ -1,5 +1,5 @@
 # ESP-IDF
-firmware/build/
+firmware/build*/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
@@ -13,3 +13,12 @@ __pycache__/
 # client secrets
 p2ptun.json
 *.tmp
+
+# Sentinel
+sentinel/build*/
+sentinel/sdkconfig
+sentinel/sdkconfig.old
+sentinel/managed_components/
+sentinel/dependencies.lock
+sentinel/tests/host/sn_host
+sentinel/tests/emulator_ca.*

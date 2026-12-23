@@ -1,5 +1,8 @@
 # p2ptun: serverless WireGuard access to your LAN through an ESP32
 
+> Also in this repository: [**Sentinel**](sentinel/README.md), a separate ESP32 firmware that watches your
+> network for attacks, alerts your phone and answers questions from an AI assistant.
+
 Plug an ESP32 into a network you own and reach that LAN from anywhere over a **direct,
 peer-to-peer WireGuard tunnel**, from **Windows, macOS, Linux, Android or iOS** using the official
 WireGuard apps. You don't run a server or hold a cloud account. A small **web UI on the device**
@@ -70,7 +73,7 @@ The reachability panel in the device UI tells you which case you're in.
 | Authorized client reaches too much | Per-peer allowlist (protocol, address/CIDR, port range) checked on every decrypted packet before it enters the IP stack. The default is deny once any rule is set. Peer-to-peer forwarding is never allowed. |
 | Client spoofs another source address | The cryptokey routing check verifies each packet's **source** against the peer's tunnel address. Upstream checked the destination, which is fixed in the vendored copy (see `PATCHES.md`). |
 | Untrusted LAN (guest Wi-Fi, shared office) | Optional admin UI lockdown: every route answers 403 unless the client comes through the tunnel. |
-| Web UI attacks | PBKDF2-SHA256 password hash, 5-try lockout, random 256-bit `HttpOnly; SameSite=Strict` session cookie, JSON-only POST (CSRF), strict CSP, `X-Frame-Options: DENY`, no external resources, all output via `textContent`. |
+| Web UI attacks | PBKDF2-SHA256 password hash, lockout per address after 5 wrong tries (with a limit for all addresses together), random 256-bit `HttpOnly; SameSite=Strict` session cookie, JSON-only POST (CSRF), strict CSP, `X-Frame-Options: DENY`, no external resources, all output via `textContent`. |
 | Router port mapping exposes the device | Only the WireGuard UDP port is mapped. WireGuard silently drops anything not authenticated by an authorized key, and the web UI is never mapped. UPnP/NAT-PMP is spoken only with the default gateway, and a mapping is advertised only when its external IP matches what STUN sees. A fake answer can at worst give a wrong port, so clients fail to connect but are never redirected to another host. WireGuard authentication still applies either way. Turn it off with `CONFIG_P2PTUN_PORTMAP`. |
 | Browser client key theft | The key is created and kept in the browser (optional passphrase: PBKDF2-SHA256 310k + AES-GCM). The page loads no third-party code, and its CSP allows only `wss:` connections (relays). It also makes a WebRTC STUN request to Google/Cloudflare to learn the network's public IP, so those servers see that IP. Host it on its **own origin**: every `<user>.github.io/*` Pages site shares one origin, and so one `localStorage`. |
 | Invite link leaks | An invite is single-use, valid 15 minutes, RAM-only and created only by a logged-in admin. Its secret travels in the URL `#fragment`, which browsers never send to the web server, and the client strips it from the address bar. Every pairing is logged, and the admin can revoke a pending invite or block the resulting peer. |
@@ -151,6 +154,9 @@ ssh pi@192.168.1.20                 # any host on the ESP32's LAN
 python3 p2ptun.py resolve -o p2ptun.conf   # Windows/macOS: write a config for the WireGuard app
 ```
 
+On the device's own network, `up` and `resolve` use its LAN address and leave the LAN out of the tunnel. Such a
+config works only there. Add `--away` to `resolve` to prepare one for use elsewhere.
+
 If the client's own LAN uses the same subnet as the device's LAN (both `192.168.1.0/24`, for example), the routes clash.
 Connect from another network or renumber one side.
 
@@ -168,7 +174,8 @@ firmware/                      ESP-IDF project
   main/p2p_invites.c           one-scan pairing invites (single-use, 15 min, RAM only)
   main/p2p_wol.c               Wake-on-LAN magic packets (portable, host-tested)
   main/p2p_web.c, www/         web UI + JSON API
-  main/p2p_auth.c              password hashing, sessions, lockout
+  main/p2p_auth.c              password hashing and sessions
+  main/p2p_guess.c             limits on password guessing (portable, host-tested)
   components/esp_wireguard/    vendored trombik/esp_wireguard (BSD-3) + small patch, see PATCHES.md
 client/p2ptun.py               desktop CLI client (genkey / join / up / resolve)
 web/                           browser client for any OS: index.html, app.js, p2ptun-proto.js (no deps)
@@ -195,7 +202,13 @@ The firmware's crypto and STUN code is compiled for the host and checked against
   chunked HTTP, hostile descriptions),
 * **end-to-end rendezvous** for both the Python and the browser client: real client code ↔ a local
   Nostr relay that verifies signatures ↔ a simulated device whose crypto runs through the
-  firmware's C code.
+  firmware's C code,
+* the desktop client's `up` loop (sleep, network changes, failed knocks) with simulated tools.
+
+`tests/test_emulator.py` boots the real firmware in QEMU, connects a WireGuard client, reaches the LAN
+through the tunnel, and attacks it: replayed packets, stalled and oversized requests, deeply nested JSON,
+password guessing. Its docstring has the build steps, and a run takes about 4 minutes. QEMU has no Wi-Fi
+radio and no internet, so Wi-Fi, relays, STUN and port mapping must be checked on a real board.
 
 ## Why Nostr + WireGuard and not WebRTC?
 
@@ -204,5 +217,4 @@ can't carry IP packets for your OS. WireGuard already gives authenticated, encry
 UDP. The only missing piece was swapping endpoints, and a 300-byte encrypted message over a
 public Nostr relay covers that with no server of your own.
 
-Possible next steps: a TURN-style relay fallback for symmetric NAT, per-peer port ACLs, HTTPS
-for the admin UI, a QR code in the browser client for laptop→phone transfer, IPv6 endpoints.
+Possible next steps: a TURN-style relay fallback for symmetric NAT, HTTPS for the admin UI, IPv6 endpoints.

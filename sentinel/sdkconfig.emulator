@@ -1,0 +1,8 @@
+# Extra defaults for running in QEMU (tests/test_emulator.py): QEMU has Ethernet but no Wi-Fi radio.
+CONFIG_SENTINEL_EMULATOR=y
+CONFIG_SENTINEL_LEARN_S=25
+CONFIG_ETH_USE_OPENETH=y
+CONFIG_ESP_TASK_WDT_EN=n
+# The test's own CA, so HTTPS certificate verification stays on.
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="tests/emulator_ca.pem"

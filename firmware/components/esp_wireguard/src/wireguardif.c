@@ -304,7 +304,10 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 			if (pbuf) {
 				// Decrypt the packet
 				memset(pbuf->payload, 0, pbuf->tot_len);
-				if (wireguard_decrypt_packet(pbuf->payload, src, src_len, nonce, keypair)) {
+				// p2ptun patch: reject replays before the packet has any effect. Upstream checked after moving the
+				// endpoint (a replayed packet redirected the peer's traffic to whoever sent it), skipped keepalives,
+				// and checked against the wrong keypair for the first packet of a session.
+				if (wireguard_decrypt_packet(pbuf->payload, src, src_len, nonce, keypair) && wireguard_check_replay(keypair, nonce)) {
 
 					// 3. Since the packet has authenticated correctly, the source IP of the outer UDP/IP packet is used to update the endpoint for peer TrMv...WXX0.
 					// Update the peer location
@@ -329,8 +332,7 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 					if (pbuf->tot_len > 0) {
 						//4a. Once the packet payload is decrypted, the interface has a plaintext packet. If this is not an IP packet, it is dropped.
 						iphdr = (struct ip_hdr *)pbuf->payload;
-						// Check for packet replay / dupes
-						if (wireguard_check_replay(keypair, nonce)) {
+						{
 
 							// 4b. Otherwise, WireGuard checks to see if the source IP address of the plaintext inner-packet routes correspondingly in the cryptokey routing table
 							// Also check packet length!
@@ -375,8 +377,6 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 							} else {
 								// IP header is corrupt or lied about packet size
 							}
-						} else {
-							// This is a duplicate packet / replayed / too far out of order
 						}
 					} else {
 						// This was a keep-alive packet
@@ -673,6 +673,9 @@ static err_t wireguard_start_handshake(struct netif *netif, struct wireguard_pee
 		pbuf_free(pbuf);
 		peer->send_handshake = false;
 		peer->last_initiation_tx = wireguard_sys_now();
+		if (peer->unanswered_initiations < UINT8_MAX) {
+			peer->unanswered_initiations++; // p2ptun patch
+		}
 		memcpy(peer->handshake_mac1, msg.mac1, WIREGUARD_COOKIE_LEN);
 		peer->handshake_mac1_valid = true;
 	}
@@ -708,6 +711,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
 		if (!ip_addr_isany(&peer->connect_ip) && (peer->connect_port > 0)) {
 			// Set the flag that we want to try connecting
 			peer->active = true;
+			peer->unanswered_initiations = 0; // p2ptun patch
 			peer->ip = peer->connect_ip;
 			peer->port = peer->connect_port;
 			result = ERR_OK;
@@ -841,7 +845,9 @@ static bool should_send_initiation(struct wireguard_peer *peer) {
 			result = true;
 		} else if (peer->curr_keypair.valid && !peer->curr_keypair.initiator && wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME - peer->keepalive_interval)) {
 			result = true;
-		} else if (!peer->curr_keypair.valid && peer->active) {
+		} else if (!peer->curr_keypair.valid && peer->active &&
+				// p2ptun patch: give up on a peer that left, until it connects or wireguardif_connect() is called again
+				peer->unanswered_initiations < REKEY_ATTEMPT_TIME / REKEY_TIMEOUT) {
 			result = true;
 		}
 	}
@@ -906,6 +912,13 @@ static void wireguardif_tmr(void *arg) {
 			if (should_destroy_current_keypair(peer)) {
 				// Destroy current keypair
 				keypair_destroy(&peer->curr_keypair);
+			}
+			// p2ptun patch: also expire the other two, or a peer that left stays "up" forever
+			if (peer->prev_keypair.valid && wireguard_expired(peer->prev_keypair.keypair_millis, REJECT_AFTER_TIME)) {
+				keypair_destroy(&peer->prev_keypair);
+			}
+			if (peer->next_keypair.valid && wireguard_expired(peer->next_keypair.keypair_millis, REJECT_AFTER_TIME)) {
+				keypair_destroy(&peer->next_keypair);
 			}
 			if (should_send_keepalive(peer)) {
 				wireguardif_send_keepalive(device, peer);

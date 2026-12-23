@@ -1,5 +1,6 @@
 #include "p2p_web.h"
 
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_http_server.h"
 #include <time.h>
 #include "cJSON.h"
@@ -33,6 +35,8 @@ extern const char qr_js_start[] asm("_binary_qr_js_start");
 extern const char qr_js_end[] asm("_binary_qr_js_end");
 
 #define MAX_BODY 1024
+#define MAX_LOGGED_FAILURES 16
+#define MAX_WAIT_US (10LL * 1000000) // per request, for its headers and again for its body
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -80,6 +84,46 @@ static esp_err_t send_ok(httpd_req_t *req)
     return send_json_str(req, "200 OK", "{\"ok\":true}");
 }
 
+// The server has a single task, so a client that stalls or drips its request would block everyone
+// else. This limits how long each request may keep the server waiting, wherever it is waiting:
+// headers, body, or discarding a body that no handler wanted.
+static int64_t s_waited_us[CONFIG_LWIP_MAX_SOCKETS];
+
+static int64_t *waited(int fd)
+{
+    static int64_t other;
+    int i = fd - LWIP_SOCKET_OFFSET;
+    return i >= 0 && i < CONFIG_LWIP_MAX_SOCKETS ? &s_waited_us[i] : &other;
+}
+
+static int timed_recv(httpd_handle_t hd, int fd, char *buf, size_t len, int flags)
+{
+    int64_t *w = waited(fd);
+    if (*w > MAX_WAIT_US) {
+        return HTTPD_SOCK_ERR_FAIL; // closes the connection
+    }
+    int64_t start = esp_timer_get_time();
+    int r = recv(fd, buf, len, flags);
+    int err = errno;
+    *w += esp_timer_get_time() - start;
+    return r >= 0 ? r : err == EAGAIN || err == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+}
+
+static esp_err_t on_open(httpd_handle_t hd, int fd)
+{
+    *waited(fd) = 0;
+    return httpd_sess_set_recv_override(hd, fd, timed_recv);
+}
+
+// Before refusing a request that is too large: closing a connection with unread data resets it, and the
+// client may never see the answer. So read a reasonable amount; larger bodies take their chances.
+static void discard(httpd_req_t *req)
+{
+    char buf[256];
+    for (int i = 0; i < 64 && httpd_req_recv(req, buf, sizeof(buf)) > 0; i++) {
+    }
+}
+
 // Reads a JSON body. Requiring Content-Type: application/json blocks cross-site form posts
 // (CSRF): browsers can't send that header cross-origin without a CORS preflight we never allow.
 static cJSON *read_json(httpd_req_t *req)
@@ -100,7 +144,7 @@ static cJSON *read_json(httpd_req_t *req)
     while (got < req->content_len) {
         int r = httpd_req_recv(req, buf + got, req->content_len - got);
         if (r == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
+            continue; // bounded by timed_recv()
         }
         if (r <= 0) {
             free(buf);
@@ -199,6 +243,7 @@ static void client_ip(httpd_req_t *req, char *out, size_t len)
 
 static bool clock_valid(void) { return time(NULL) > 1700000000; }
 static bool from_tunnel(httpd_req_t *req);
+static uint32_t client_ipv4(httpd_req_t *req);
 
 #define MAX_EXPIRY_S (366L * 24 * 3600)
 
@@ -240,6 +285,8 @@ static const char *parse_access(const cJSON *j, char acl[P2P_ACL_TEXT_LEN], bool
 // ---------------------------------------------------------------------------
 // state / status
 // ---------------------------------------------------------------------------
+// The saved relays, plus the ones in use until the restart that applies a change: a client needs one
+// that works now, and one that works later.
 static void add_relays_array(cJSON *parent, const char *key)
 {
     cJSON *arr = cJSON_AddArrayToObject(parent, key);
@@ -249,6 +296,17 @@ static void add_relays_array(cJSON *parent, const char *key)
     for (char *u = strtok_r(list, ",", &save); u; u = strtok_r(NULL, ",", &save)) {
         while (*u == ' ') u++;
         cJSON_AddItemToArray(arr, cJSON_CreateString(u));
+    }
+    const char *active;
+    for (int i = 0; (active = p2p_signal_relay(i)) != NULL; i++) {
+        const cJSON *e;
+        bool listed = false;
+        cJSON_ArrayForEach(e, arr) {
+            listed |= cJSON_IsString(e) && !strcmp(e->valuestring, active);
+        }
+        if (!listed) {
+            cJSON_AddItemToArray(arr, cJSON_CreateString(active));
+        }
     }
 }
 
@@ -308,6 +366,7 @@ static esp_err_t h_state(httpd_req_t *req)
     p2p_portmap_status(buf, sizeof(buf));
     cJSON_AddStringToObject(dev, "reach_status", buf);
     cJSON_AddStringToObject(dev, "ep_override", p2p_config()->ep_override);
+    cJSON_AddStringToObject(dev, "relays_saved", p2p_config()->relays);
     if (p2p_signal_relays_json(buf, sizeof(buf))) {
         cJSON_AddItemToObject(dev, "relays", cJSON_Parse(buf));
     }
@@ -407,12 +466,17 @@ static esp_err_t h_login(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "expected {\"password\":...}");
     }
     int locked = 0;
-    bool ok = p2p_auth_check_password(pw, &locked);
+    uint32_t failures;
+    bool ok = p2p_auth_check_password(pw, client_ipv4(req), &locked, &failures);
     cJSON_Delete(j);
     char ip[48];
     client_ip(req, ip, sizeof(ip));
     if (!ok) {
-        p2p_event(locked ? "admin login failed from %s (locked out)" : "admin login failed from %s", ip);
+        // Tries during a lockout aren't logged, and the rest only up to a limit: they mustn't push out other events.
+        if (failures && failures <= MAX_LOGGED_FAILURES) {
+            p2p_event("admin login failed from %s%s%s", ip, locked ? " (locked out)" : "",
+                      failures == MAX_LOGGED_FAILURES ? "; further failures won't be listed for an hour" : "");
+        }
         if (locked) {
             char msg[64];
             snprintf(msg, sizeof(msg), "too many attempts, try again in %d s", locked);
@@ -446,10 +510,11 @@ static esp_err_t h_password(httpd_req_t *req)
     cJSON *j = read_json(req);
     const char *cur = j ? jstr(j, "current") : NULL, *nw = j ? jstr(j, "new") : NULL;
     int locked = 0;
+    uint32_t failures;
     esp_err_t r;
     if (!cur || !nw || strlen(nw) < 10 || strlen(nw) > 128) {
         r = send_error(req, "400 Bad Request", "new password must be 10-128 characters");
-    } else if (!p2p_auth_check_password(cur, &locked)) {
+    } else if (!p2p_auth_check_password(cur, client_ipv4(req), &locked, &failures)) {
         r = send_error(req, locked ? "429 Too Many Requests" : "403 Forbidden", "current password is wrong");
     } else if (p2p_auth_set_password(nw) != ESP_OK) { // also logs out every session
         r = send_error(req, "500 Internal Server Error", "saving failed");
@@ -830,6 +895,12 @@ static bool from_tunnel(httpd_req_t *req)
 // Every route goes through here: with "tunnel only" on, LAN clients get nothing.
 static esp_err_t h_guard(httpd_req_t *req)
 {
+    *waited(httpd_req_to_sockfd(req)) = 0;
+    if (req->content_len > MAX_BODY) {
+        discard(req);
+        send_error(req, "413 Content Too Large", "request too large");
+        return ESP_FAIL; // closes the connection instead of reading the rest
+    }
     if (!s_setup_mode && p2p_config()->ui_tunnel_only && !from_tunnel(req)) {
         return send_error(req, "403 Forbidden", "the admin UI is only reachable through the p2ptun tunnel");
     }
@@ -889,11 +960,12 @@ static esp_err_t h_wol(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
     cJSON *j = read_json(req);
-    const char *action = j ? jstr(j, "action") : NULL, *macs = j ? jstr(j, "mac") : NULL, *name = j ? jstr(j, "name") : NULL;
+    const char *act = j ? jstr(j, "action") : NULL, *macs = j ? jstr(j, "mac") : NULL, *name = j ? jstr(j, "name") : NULL;
     uint8_t mac[6];
-    char pname[P2P_NAME_LEN] = "", mac_txt[18];
+    char pname[P2P_NAME_LEN] = "", mac_txt[18], action[8] = "";
     const char *err = NULL;
-    if (!action || !macs || !p2p_parse_mac(macs, mac)) err = "mac must look like aa:bb:cc:dd:ee:ff";
+    if (act) strlcpy(action, act, sizeof(action)); // act, macs and name point into j, which is freed below
+    if (!act || !macs || !p2p_parse_mac(macs, mac)) err = "mac must look like aa:bb:cc:dd:ee:ff";
     else if (!strcmp(action, "add") && !valid_name(name)) err = "name: 1-23 chars of letters, digits, space, - _ .";
     if (!err && name) strlcpy(pname, name, sizeof(pname));
     cJSON_Delete(j);
@@ -951,6 +1023,7 @@ esp_err_t p2p_web_start(bool setup_mode)
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 5;
+    cfg.open_fn = on_open;
 
     httpd_handle_t srv = NULL;
     esp_err_t err = httpd_start(&srv, &cfg);

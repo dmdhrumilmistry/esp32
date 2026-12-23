@@ -11,12 +11,11 @@
 
 #include "p2p_config.h"
 #include "p2p_crypto.h"
+#include "p2p_guess.h"
 
 #define PBKDF2_ITERATIONS 10000
 #define MAX_SESSIONS 4
 #define SESSION_IDLE_US (30LL * 60 * 1000000)
-#define MAX_FAILS 5
-#define LOCKOUT_US (60LL * 1000000)
 
 typedef struct {
     uint8_t token[32];
@@ -24,8 +23,6 @@ typedef struct {
 } session_t;
 
 static session_t s_sessions[MAX_SESSIONS];
-static int s_fails;
-static int64_t s_locked_until;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static int pbkdf2(const char *password, const uint8_t salt[16], uint8_t out[32])
@@ -67,25 +64,22 @@ esp_err_t p2p_auth_set_password(const char *password)
     return err;
 }
 
-bool p2p_auth_check_password(const char *password, int *locked_s)
+bool p2p_auth_check_password(const char *password, uint32_t client_ip, int *locked_s, uint32_t *failures)
 {
-    int64_t now = esp_timer_get_time();
-    *locked_s = 0;
-    if (now < s_locked_until) {
-        *locked_s = (int)((s_locked_until - now) / 1000000) + 1;
+    static p2p_guess_t guess; // web server task only
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000000);
+    *failures = 0;
+    *locked_s = (int)p2p_guess_locked(&guess, client_ip, now);
+    if (*locked_s) {
         return false;
     }
     p2p_config_t *cfg = p2p_config();
     uint8_t hash[32];
     bool ok = cfg->admin_set && pbkdf2(password, cfg->admin_salt, hash) == 0 && ct_equal(hash, cfg->admin_hash, 32);
     mbedtls_platform_zeroize(hash, sizeof(hash));
-    if (ok) {
-        s_fails = 0;
-    } else if (++s_fails >= MAX_FAILS) {
-        s_fails = 0;
-        s_locked_until = now + LOCKOUT_US;
-        *locked_s = (int)(LOCKOUT_US / 1000000);
-    }
+    p2p_guess_result(&guess, client_ip, now, ok);
+    *locked_s = (int)p2p_guess_locked(&guess, client_ip, now);
+    *failures = guess.total;
     return ok;
 }
 

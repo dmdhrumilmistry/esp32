@@ -257,26 +257,33 @@
   }
 
   // ------------------------------------------------------------------ config
+  // These values end up in a WireGuard config, where an extra line could make wg-quick run commands.
+  const isIp = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split(".").every((n) => Number(n) < 256);
+  const isNet = (s) => { const [ip, bits, more] = String(s).split("/"); return more === undefined && isIp(ip) && /^\d{1,2}$/.test(bits || "") && Number(bits) <= 32; };
+  const isEndpoint = (s) => { const m = /^[A-Za-z0-9.-]{1,63}:(\d{1,5})$/.exec(s); return !!m && Number(m[1]) > 0 && Number(m[1]) < 65536; };
+
   // Accepts the JSON shown by the device web UI, or the whole `p2ptun.py join '...'` command.
   function parseDeviceConfig(text) {
     const a = text.indexOf("{"), b = text.lastIndexOf("}");
     if (a < 0 || b < a) throw new Error("paste the JSON shown by the device after authorizing your key");
     const c = JSON.parse(text.slice(a, b + 1));
     const d = c.device || {};
-    unb64(d.wg_pub, 32);
+    const wgPub = b64(unb64(d.wg_pub, 32));
     unhex(d.nostr_pub, 32);
-    if (!/^\d+\.\d+\.\d+\.\d+\/32$/.test(c.address || "")) throw new Error("bad address");
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(d.tunnel_ip || "")) throw new Error("bad tunnel_ip");
+    if (!isNet(c.address) || !c.address.endsWith("/32")) throw new Error("bad address");
+    if (!isIp(d.tunnel_ip || "")) throw new Error("bad tunnel_ip");
     const routes = d.routes || [];
-    if (!routes.every((r) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(r))) throw new Error("bad routes");
+    if (!Array.isArray(routes) || !routes.every((r) => typeof r === "string" && isNet(r))) throw new Error("bad routes");
     const relays = (c.relays || []).filter((u) => /^wss:\/\/[^\s"'<>\\]+$/.test(u));
     if (!relays.length) throw new Error("no wss:// relays in config");
     return { name: String(c.name || ""), address: c.address,
-             device: { wg_pub: d.wg_pub, nostr_pub: d.nostr_pub.toLowerCase(), tunnel_ip: d.tunnel_ip, routes }, relays };
+             device: { wg_pub: wgPub, nostr_pub: d.nostr_pub.toLowerCase(), tunnel_ip: d.tunnel_ip, routes }, relays };
   }
 
-  function wgConfig(privB64, cfg, endpoint, listenPort) {
-    const allowed = [cfg.device.tunnel_ip + "/32", ...cfg.device.routes].join(", ");
+  // lan: the endpoint is the device's LAN address. The LAN is then reachable without the tunnel, and
+  // routing it into the tunnel would cut the client off from the endpoint itself.
+  function wgConfig(privB64, cfg, endpoint, listenPort, lan) {
+    const allowed = [cfg.device.tunnel_ip + "/32", ...(lan ? [] : cfg.device.routes)].join(", ");
     return [
       "[Interface]",
       `PrivateKey = ${privB64}`,
@@ -295,22 +302,26 @@
   const hostOf = (ep) => ep.slice(0, ep.lastIndexOf(":"));
 
   // Decide what the WireGuard app should dial. clientIp: our public IP if known (WebRTC).
-  function pickEndpoint(ack, clientIp) {
+  // away: use the public address even on the device's own network.
+  function pickEndpoint(ack, clientIp, away) {
     const notes = [];
     const ep = ack.ep || "", lan = ack.lan || "";
+    if ((ep && !isEndpoint(ep)) || (lan && !isEndpoint(lan))) throw new Error("the device sent an invalid address");
     // Same public IP as the device => same network (pub_ip is the device's STUN address, so this
     // also works when ep is a DNS name). Only then use the LAN address.
     const devPubIp = ack.pub_ip || (ep ? hostOf(ep) : "");
-    if (lan && clientIp && devPubIp && devPubIp === clientIp) {
+    const home = !!(lan && clientIp && devPubIp && devPubIp === clientIp);
+    if (home && !away) {
       notes.push("You're on the same network as the device, so this config uses its LAN address and only works here.");
-      return { endpoint: lan, direct: true, notes };
+      return { endpoint: lan, direct: true, lan: true, home, notes };
     }
     if (!ep) throw new Error("the device doesn't know a reachable address yet; try again in a minute");
     const direct = ack.via === "upnp" || ack.via === "natpmp" || ack.via === "manual";
     if (!direct) {
       notes.push("The device has no router port mapping (UPnP/NAT-PMP off). The stock WireGuard app can only connect if NATs on both sides cooperate. If it doesn't connect, enable UPnP/NAT-PMP on the device's router or set a port forward + endpoint override in the device UI.");
     }
-    return { endpoint: ep, direct, notes };
+    if (home) notes.push("This config is for use away from here. On this network it may not connect.");
+    return { endpoint: ep, direct, lan: false, home, notes };
   }
 
   // ------------------------------------------------------------------ rendezvous
@@ -431,7 +442,7 @@
       if (m.v !== PROTO_VERSION || m.n !== nonce) return undefined;
       fresh(m);
       if (m.t === "pair-error") throw new Error("Pairing refused by the device: " + String(m.error || "unknown reason"));
-      if (m.t !== "paired" || !/^\d+\.\d+\.\d+\.\d+\/32$/.test(m.address || "")) return undefined;
+      if (m.t !== "paired" || !isNet(m.address) || !m.address.endsWith("/32")) return undefined;
       return m;
     }, { timeoutMessage: "No answer from the device. Is it online, and is the invite still valid (15 minutes, single use)?", ...opts });
     return { ...invite.cfg, name: String(reply.name || invite.name), address: reply.address };
