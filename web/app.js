@@ -55,6 +55,7 @@
     resultGen++;
     show("result", false);
     $("r-conf").value = "";
+    $("r-away").onclick = null; // holds the private key
     showQr("");
   }
 
@@ -146,18 +147,8 @@
       // If the device turns out to be reachable only by hole punching, it punches towards this guess.
       const ack = await P2P.rendezvous(state.config, priv, { ep: myIp ? `${myIp}:${PUNCH_PORT}` : undefined, log });
       log(`device answered (${ack.via || "?"})`);
-      const pick = P2P.pickEndpoint(ack, myIp);
       if (gen !== resultGen) return; // key or device config changed (e.g. "Forget key") meanwhile
-      const conf = P2P.wgConfig(P2P.b64(priv), state.config, pick.endpoint, pick.direct ? null : PUNCH_PORT);
-      $("r-ep").textContent = pick.endpoint;
-      $("r-via").textContent = { upnp: "router mapping (UPnP)", natpmp: "router mapping (NAT-PMP)", manual: "manual endpoint",
-                                 stun: "hole punching" }[ack.via] || ack.via || "";
-      $("r-via").className = "pill " + (pick.direct ? "ok" : "warn");
-      const notes = $("r-notes"); notes.textContent = "";
-      for (const n of pick.notes) { const d = document.createElement("div"); d.className = "note"; d.textContent = n; notes.append(d); }
-      $("r-conf").value = conf;
-      showQr(conf);
-      show("result", true);
+      showResult(P2P.b64(priv), ack, myIp, false);
       $("result").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) {
       if (gen === resultGen) msg("m-go", e.message);
@@ -165,6 +156,22 @@
       $("go").disabled = !(state.pub && state.config);
     }
   };
+  function showResult(privB64, ack, myIp, away) {
+    const pick = P2P.pickEndpoint(ack, myIp, away);
+    const conf = P2P.wgConfig(privB64, state.config, pick.endpoint, pick.direct ? null : PUNCH_PORT, pick.lan);
+    $("r-ep").textContent = pick.endpoint;
+    $("r-via").textContent = { upnp: "router mapping (UPnP)", natpmp: "router mapping (NAT-PMP)", manual: "manual endpoint",
+                               stun: "hole punching" }[ack.via] || ack.via || "";
+    $("r-via").className = "pill " + (pick.direct ? "ok" : "warn");
+    const notes = $("r-notes"); notes.textContent = "";
+    for (const n of pick.notes) { const d = document.createElement("div"); d.className = "note"; d.textContent = n; notes.append(d); }
+    show("r-away", pick.home && !!ack.ep);
+    $("r-away").textContent = away ? "Make one for use on this network" : "Make one for use away from here";
+    $("r-away").onclick = () => showResult(privB64, ack, myIp, !away);
+    $("r-conf").value = conf;
+    showQr(conf);
+    show("result", true);
+  }
   $("dl").onclick = () => download("p2ptun.conf", $("r-conf").value);
   $("copy-conf").onclick = () => copy($("r-conf").value, $("copy-conf"));
 
@@ -182,6 +189,8 @@
       msg("m-pair", "This invite link is damaged: " + e.message);
       return;
     }
+    // The card may still show the outcome of an earlier invite.
+    $("pair-go").disabled = false; msg("m-pair", ""); $("pair-log").textContent = "";
     $("pair-dev").textContent = invite.cfg.device.tunnel_ip + " (" + (invite.cfg.device.routes.join(", ") || "device only") + ")";
     $("pair-name").textContent = invite.name || "a new peer";
     show("pair-newkey", !state.pub); show("pair-oldkey", !!state.pub); show("pair-unlock", !!state.locked);

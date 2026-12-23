@@ -33,9 +33,9 @@ async function run(req) {
     }
     case "parse_config":
       try { return P2P.parseDeviceConfig(req.text); } catch (e) { return { error: e.message }; }
-    case "wgconfig": return { conf: P2P.wgConfig(req.priv, req.cfg, req.endpoint, req.listen_port) };
+    case "wgconfig": return { conf: P2P.wgConfig(req.priv, req.cfg, req.endpoint, req.listen_port, req.lan) };
     case "pick":
-      try { return P2P.pickEndpoint(req.ack, req.client_ip); } catch (e) { return { error: e.message }; }
+      try { return P2P.pickEndpoint(req.ack, req.client_ip, req.away); } catch (e) { return { error: e.message }; }
     case "lock": {
       const locked = await P2P.lockKey(P2P.unb64(req.priv), req.pass);
       const back = P2P.b64(await P2P.unlockKey(locked, req.pass));

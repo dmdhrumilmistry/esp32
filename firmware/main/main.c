@@ -19,6 +19,7 @@
 #include "p2p_config.h"
 #include "p2p_crypto.h"
 #include "p2p_events.h"
+#include "p2p_invites.h"
 #include "p2p_portmap.h"
 #include "p2p_signal.h"
 #include "p2p_tunnel.h"
@@ -34,6 +35,7 @@ static int hw_rng(void *ctx, unsigned char *out, size_t len)
     return 0;
 }
 
+#if !CONFIG_P2PTUN_EMULATOR
 // Factory reset: hold the button (BOOT/GPIO0 by default) for 5 s while the firmware runs.
 // (Holding GPIO0 *at power-up* would enter the ROM download mode instead.)
 static void reset_button_task(void *arg)
@@ -55,6 +57,7 @@ static void reset_button_task(void *arg)
         }
     }
 }
+#endif
 
 // Revokes time-limited peers once their expiry passes (checked every 15 s).
 static void expiry_task(void *arg)
@@ -91,6 +94,7 @@ static void expiry_task(void *arg)
 void app_main(void)
 {
     p2p_events_init();
+    p2p_invites_init();
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -99,7 +103,9 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     p2p_crypto_set_rng(hw_rng, NULL);
+#if !CONFIG_P2PTUN_EMULATOR
     xTaskCreate(reset_button_task, "reset_btn", 2560, NULL, 2, NULL);
+#endif
 
     // Before Wi-Fi is running the hardware RNG is only a true RNG with the bootloader
     // entropy source enabled. Generate long-term keys under it, then turn it off

@@ -392,7 +392,8 @@ static uint32_t wireguard_generate_unique_index(struct wireguard_device *device)
 		existing = false;
 		for (x=0; x < WIREGUARD_MAX_PEERS; x++) {
 			peer = &device->peers[x];
-			existing = (result == peer->curr_keypair.local_index) ||
+			// p2ptun patch: keep the result of earlier peers (upstream only checked the last one)
+			existing = existing || (result == peer->curr_keypair.local_index) ||
 					(result == peer->prev_keypair.local_index) ||
 					(result == peer->next_keypair.local_index) ||
 					(result == peer->handshake.local_index);
@@ -612,7 +613,7 @@ struct wireguard_peer *wireguard_process_initiation_message(struct wireguard_dev
 
 					// Check that timestamp is increasing and we haven't had too many initiations (should only get one per peer every 5 seconds max?)
 					replay = (memcmp(t, peer->greatest_timestamp, WIREGUARD_TAI64N_LEN) <= 0); // tai64n is big endian so we can use memcmp to compare
-					rate_limit = (peer->last_initiation_rx - now) < (1000 / MAX_INITIATIONS_PER_SECOND);
+					rate_limit = (now - peer->last_initiation_rx) < (1000 / MAX_INITIATIONS_PER_SECOND);
 
 					if (!replay && !rate_limit) {
 						// Success! Copy everything to peer

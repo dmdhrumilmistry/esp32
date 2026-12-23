@@ -142,6 +142,26 @@ class TestWebConfig(unittest.TestCase):
         self.assertTrue(r["notes"])
         self.assertIn("error", js(cmd="pick", ack={"ep": "", "lan": ""}, client_ip=None))
 
+    def test_same_network(self):
+        ack = {"ep": "198.51.100.20:51820", "via": "upnp", "lan": "192.168.1.50:51820"}
+        home = js(cmd="pick", ack=ack, client_ip="198.51.100.20")
+        away = js(cmd="pick", ack=ack, client_ip="198.51.100.20", away=True)
+        self.assertEqual((home["lan"], home["home"]), (True, True))
+        self.assertEqual((away["endpoint"], away["lan"], away["home"]), ("198.51.100.20:51820", False, True))
+        # On the device's own network, routing the LAN into the tunnel would cut the client off from it.
+        cfg = js(cmd="parse_config", text=json.dumps(DEVICE_BLOB))
+        conf = js(cmd="wgconfig", priv="P", cfg=cfg, endpoint=home["endpoint"], listen_port=None, lan=True)["conf"]
+        self.assertIn("AllowedIPs = 10.77.0.1/32\n", conf)
+
+    def test_config_injection_is_refused(self):
+        evil = "\n[Interface]\nPostUp = touch /tmp/owned"
+        for ack in ({"ep": "1.2.3.4:1" + evil}, {"ep": "1.2.3.4:1", "lan": "192.168.1.5:1" + evil}, {"ep": "1.2.3.4"}, {"ep": "a b:1"}):
+            self.assertIn("error", js(cmd="pick", ack=ack, client_ip=None), ack)
+        for dev in ({"routes": ["192.168.1.0/24" + evil]}, {"routes": ["999.1.1.0/24"]}, {"routes": ["1.1.1.0/33"]}, {"tunnel_ip": "10.77.0.1" + evil}):
+            blob = {**DEVICE_BLOB, "device": {**DEVICE_BLOB["device"], **dev}}
+            self.assertIn("error", js(cmd="parse_config", text=json.dumps(blob)), dev)
+        self.assertIn("error", js(cmd="parse_config", text=json.dumps({**DEVICE_BLOB, "address": "10.77.0.4/32" + evil})))
+
     def test_passphrase_lock(self):
         r = js(**{"cmd": "lock", "priv": proto.b64(b"\x07" * 32), "pass": "correct horse"})
         self.assertEqual(r["back"], proto.b64(b"\x07" * 32))

@@ -37,13 +37,9 @@ static invite_t s_inv[MAX_INVITES];
 static int s_next_id = 1;
 static SemaphoreHandle_t s_lock;
 
-static void lock(void)
-{
-    if (!s_lock) {
-        s_lock = xSemaphoreCreateMutex();
-    }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-}
+void p2p_invites_init(void) { s_lock = xSemaphoreCreateMutex(); }
+
+static void lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_lock); }
 
 static bool expired(const invite_t *v) { return esp_timer_get_time() > v->deadline_us; }
@@ -91,6 +87,9 @@ int p2p_invite_create(const char *name, const char *acl, uint32_t expires, char 
     slot->deadline_us = slot->created_us + (int64_t)P2P_INVITE_TTL_S * 1000000;
     int id = slot->id;
     int rc = p2p_pair_key(secret, sizeof(secret), slot->key);
+    if (rc != 0) {
+        memset(slot, 0, sizeof(*slot)); // never leave an invite with a guessable key
+    }
     unlock();
     b64url(secret, sizeof(secret), secret_b64u, 24);
     mbedtls_platform_zeroize(secret, sizeof(secret));

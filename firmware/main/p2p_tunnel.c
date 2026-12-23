@@ -30,6 +30,10 @@
 #error "p2ptun needs CONFIG_LWIP_IP_FORWARD=y and CONFIG_LWIP_IPV4_NAPT=y (see sdkconfig.defaults)"
 #endif
 
+#if !LWIP_ESP_NETIF_DATA
+#error "p2ptun needs CONFIG_LWIP_PPP_SUPPORT=y (see sdkconfig.defaults); run idf.py reconfigure after deleting an old sdkconfig"
+#endif
+
 static const char *TAG = "tunnel";
 
 static struct netif s_wg_netif_struct;

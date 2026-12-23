@@ -56,4 +56,11 @@ config P2PTUN_RESET_GPIO
     int "Factory-reset button GPIO (hold LOW for 5 s while running)"
     default 0
 
+config P2PTUN_EMULATOR
+    bool "Build for QEMU (Ethernet instead of Wi-Fi)"
+    default n
+    help
+        For the automated tests only: first-time setup runs on the emulated Ethernet instead of the
+        password-protected setup Wi-Fi.
+
 endmenu

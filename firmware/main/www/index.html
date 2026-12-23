@@ -226,6 +226,9 @@ async function api(path, body) {
   if (!r.ok) { if (r.status === 401 && path !== "/api/login") load(); throw new Error(j.error || ("HTTP " + r.status)); }
   return j;
 }
+// Fields being edited keep their text when the page refreshes, until they are saved.
+const dirty = new Set();
+for (const id of ["f-relays", "f-lock", "f-wc", "f-ep"]) $(id).addEventListener("input", () => dirty.add(id));
 function msg(id, text, good) { const m = $(id); m.textContent = text || ""; m.className = "msg " + (good ? "good" : "err"); }
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function show(view) {
@@ -277,7 +280,7 @@ async function wolAct(action, w, confirmText) {
 let currentInvite = null;
 function renderInvites() {
   const wc = $("f-wc").url;
-  if (document.activeElement !== wc) wc.value = state.web_client || "";
+  if (!dirty.has("f-wc")) wc.value = state.web_client || "";
   $("inv-wc").textContent = state.web_client || "";
   const list = $("inv-list"); list.textContent = "";
   for (const i of (state.invites || [])) {
@@ -335,7 +338,7 @@ function render() {
     ? "Hole-punching only: the desktop Python client works from most networks, but phones / the stock WireGuard app usually need a router mapping. Enable UPnP or NAT-PMP on your router, or forward UDP " + (d.lan_ep || "51820") + " and set the endpoint override below."
     : (d.reach_ep ? "Directly reachable: any WireGuard client (phones, Windows, macOS, Linux) can connect." : "");
   const fe = $("f-ep").endpoint;
-  if (document.activeElement !== fe) fe.value = d.ep_override || "";
+  if (!dirty.has("f-ep")) fe.value = d.ep_override || "";
   $("d-lan").textContent = d.lan_subnet || "—";
   $("d-tun").textContent = d.tunnel_ip;
   $("d-wg").textContent = d.wg_pub;
@@ -345,7 +348,7 @@ function render() {
     rel.append(line);
   }
   const f = $("f-relays").relays;
-  if (document.activeElement !== f) f.value = (d.relays || []).map(r => r.url).join(",");
+  if (!dirty.has("f-relays")) f.value = d.relays_saved || "";
 
   const tb = $("peers"); tb.textContent = "";
   $("no-peers").classList.toggle("hide", state.peers.length > 0);
@@ -376,7 +379,7 @@ function render() {
   renderInvites();
   renderWol();
   const lk = $("f-lock").tunnel_only;
-  if (document.activeElement !== lk) lk.checked = !!state.ui_tunnel_only;
+  if (!dirty.has("f-lock")) lk.checked = !!state.ui_tunnel_only;
   $("lock-hint").textContent = state.via_tunnel
     ? "You're connected through the tunnel, so you can enable this safely."
     : "To enable it, open this page through the tunnel (e.g. http://" + state.device.tunnel_ip + "/) so you can't lock yourself out. Factory reset (hold BOOT 5 s) always restores access.";
@@ -447,24 +450,27 @@ form("f-wol", async (v, f) => {
 form("f-lock", async (v, f) => {
   const on = f.tunnel_only.checked;
   if (on && !confirm("Block admin access from the LAN? You'll only be able to manage the device through the tunnel.")) return;
-  try { await api("/api/uilock", {tunnel_only: on}); msg("m-lock", "Saved.", true); refresh(); } catch (e) { msg("m-lock", e.message); }
+  try { await api("/api/uilock", {tunnel_only: on}); dirty.delete("f-lock"); msg("m-lock", "Saved.", true); refresh(); } catch (e) { msg("m-lock", e.message); }
 });
 form("f-wc", async (v) => {
-  try { await api("/api/webclient", {url: v.url.trim()}); msg("m-wc", "Saved.", true); refresh(); } catch (e) { msg("m-wc", e.message); }
+  try { await api("/api/webclient", {url: v.url.trim()}); dirty.delete("f-wc"); msg("m-wc", "Saved.", true); refresh(); } catch (e) { msg("m-wc", e.message); }
 });
 form("f-ep", async (v) => {
-  try { await api("/api/endpoint", {endpoint: v.endpoint.trim()}); msg("m-ep", "Saved.", true); refresh(); } catch (e) { msg("m-ep", e.message); }
+  try { await api("/api/endpoint", {endpoint: v.endpoint.trim()}); dirty.delete("f-ep"); msg("m-ep", "Saved.", true); refresh(); } catch (e) { msg("m-ep", e.message); }
 });
 form("f-relays", async (v) => {
-  try { await api("/api/relays", {relays: v.relays}); msg("m-relays", "Saved. Reboot to apply.", true); } catch (e) { msg("m-relays", e.message); }
+  try { await api("/api/relays", {relays: v.relays.trim()}); dirty.delete("f-relays"); msg("m-relays", "Saved. Reboot to apply.", true); } catch (e) { msg("m-relays", e.message); }
 });
 $("reboot").onclick = async () => { if (!confirm("Reboot the device? Active tunnels drop for ~15 s.")) return; try { await api("/api/reboot", {}); msg("m-relays", "Rebooting…", true); } catch (e) { msg("m-relays", e.message); } };
 $("logout").onclick = async () => { try { await api("/api/logout", {}); } catch (e) {} load(); };
 $("cfg-close").onclick = () => $("cfg-box").classList.add("hide");
 function copyBtn(btnId, srcId, label) {
   $(btnId).onclick = async () => {
-    try { await navigator.clipboard.writeText($(srcId).textContent); $(btnId).textContent = "Copied"; }
-    catch (e) { $(btnId).textContent = "Select & copy manually"; }
+    // navigator.clipboard doesn't exist on plain-HTTP pages like this one.
+    const t = el("textarea"); t.value = $(srcId).textContent; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.append(t); t.select();
+    $(btnId).textContent = document.execCommand("copy") ? "Copied" : "Select & copy manually";
+    t.remove();
     setTimeout(() => $(btnId).textContent = label, 1500);
   };
 }

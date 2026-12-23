@@ -10,6 +10,10 @@ CONFIG_WIREGUARD_ESP_NETIF=y
 CONFIG_LWIP_IP_FORWARD=y
 CONFIG_LWIP_IPV4_NAPT=y
 
+# Not for PPP itself: without it, ESP-IDF stores its own pointer in lwIP's netif->state, which the
+# WireGuard interface also uses. The device would then crash as soon as the tunnel is created.
+CONFIG_LWIP_PPP_SUPPORT=y
+
 # Crypto for the signaling envelope and Nostr (BIP-340 on secp256k1)
 CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_POLY1305_C=y

@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -88,6 +89,27 @@ def _b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
+def check_address(s) -> str:
+    """This client's tunnel address, "a.b.c.d/32"."""
+    ip, _, bits = str(s).partition("/")
+    if bits != "32":
+        raise ValueError("bad address")
+    return str(ipaddress.IPv4Address(ip)) + "/32"
+
+
+def check_device(dev) -> dict:
+    """Validated copy of the "device" part of an invite or config. Its values end up in a WireGuard
+    config file, where an extra line could make wg-quick run commands as root."""
+    if not isinstance(dev, dict) or not isinstance(dev.get("routes", []), list):
+        raise ValueError("bad device config")
+    npub = str(dev.get("nostr_pub", "")).lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", npub):
+        raise ValueError("bad device nostr key")
+    return {"wg_pub": b64(unb64(str(dev.get("wg_pub", "")), 32)), "nostr_pub": npub,
+            "tunnel_ip": str(ipaddress.IPv4Address(str(dev.get("tunnel_ip", "")))),
+            "routes": [str(ipaddress.IPv4Network(str(r), strict=False)) for r in dev.get("routes", [])]}
+
+
 def parse_invite(text: str) -> dict:
     """Invite link (...#p2ptun=...), the p2ptun= value, or the bare base64url blob."""
     t = text.strip()
@@ -101,16 +123,11 @@ def parse_invite(text: str) -> dict:
     if len(secret) != 16:
         raise ValueError("bad invite secret")
     dev = inv.get("device", {})
-    unb64(dev.get("wg_pub", ""), 32)
-    if not re.fullmatch(r"[0-9a-f]{64}", dev.get("nostr_pub", "")):
-        raise ValueError("bad device nostr key")
-    relays = [u for u in inv.get("relays", []) if re.fullmatch(r"wss://[^\s\"'<>\\]+", u)]
+    relays = [u for u in inv.get("relays", []) if re.fullmatch(r"wss://[^\s\"'<>\\]+", str(u))]
     if not relays:
         raise ValueError("invite has no wss:// relays")
     return {"name": str(inv.get("name", "")), "secret": secret,
-            "cfg": {"device": {"wg_pub": dev["wg_pub"], "nostr_pub": dev["nostr_pub"],
-                               "tunnel_ip": dev.get("tunnel_ip", ""), "routes": list(dev.get("routes", []))},
-                    "relays": relays}}
+            "cfg": {"device": check_device(dev), "relays": relays}}
 
 # ---------------------------------------------------------------------------
 # BIP-340 Schnorr (pure Python; only used to sign small signaling events)
