@@ -17,11 +17,12 @@ It is a separate project from [p2ptun](../README.md): flash one or the other ont
 
 ## Quick start
 
-With ESP-IDF 5.1 to 5.x and an ESP32 with 4 MB flash:
+The easiest way, on Windows, macOS or Linux, is the installer: see [Flash the ESP32](../README.md#1-flash-the-esp32).
+To build it yourself, with ESP-IDF 5.1 to 5.x and an ESP32 with 4 MB flash:
 
 ```bash
 cd sentinel
-idf.py set-target esp32
+idf.py set-target esp32        # or esp32s3
 idf.py build flash monitor
 ```
 
