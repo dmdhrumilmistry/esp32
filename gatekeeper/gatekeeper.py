@@ -239,33 +239,39 @@ def cmd_setup(args):
         password = getpass.getpass(f"Password of Wi-Fi '{args.ssid}': ")
     if not 1 <= len(args.ssid.encode()) <= 32 or (password and not 8 <= len(password.encode()) <= 63):
         raise Refused("the Wi-Fi name must have 1-32 characters and the password 8-63 (or none)")
-    s = serial.serial_for_url(args.port, baudrate=115200, timeout=0.2, do_not_open=True)
+    s = serial.serial_for_url(args.port, baudrate=115200, timeout=0.2, write_timeout=1, do_not_open=True)
     try:
         s.dtr = s.rts = False
     except (ValueError, OSError):
         pass
     s.open()
 
+    def write(line):
+        try:
+            s.write(line.encode() + b"\n")
+        except serial.SerialTimeoutException:
+            pass  # a built-in USB port that the firmware doesn't read. wait() reports the missing answer
+
     def wait(words, seconds, send=None):
         end, again = time.time() + seconds, 0
         while time.time() < end:
             if send and time.time() > again:
-                s.write(send.encode() + b"\n")
+                write(send)
                 again = time.time() + 1
             m = re.match(r"@gk (\w+) ?(.*)", s.readline().decode("ascii", "replace").strip())
             if m and m[1] in words:
                 return m[1], m[2].split()
         raise Refused("no answer from the board. Is the Gatekeeper firmware on it, and is no other program using the port?"
                       if send else "the board can't connect. Check the Wi-Fi name and password (2.4 GHz only) and run setup again with --replace")
-    s.write(b"\n")
+    write("")
     state, _ = wait(("new", "ready"), 10, "status")
     if state == "ready":
         if not args.replace:
             raise Refused("this board is already set up. --replace gives it a new key; receipts from the old one stop being valid")
-        s.write(b"reset\n")
+        write("reset")
         wait(("wiped",), 10)
         wait(("new",), 20)
-    s.write(f"setup {args.ssid.encode().hex()} {password.encode().hex() or '-'}\n".encode())
+    write(f"setup {args.ssid.encode().hex()} {password.encode().hex() or '-'}")
     state, r = wait(("ok", "bad", "failed"), 20)
     if state != "ok" or len(r) != 3:
         raise Refused("the board didn't accept the settings")
