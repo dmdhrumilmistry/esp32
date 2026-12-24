@@ -27,7 +27,7 @@ With [ESP-IDF 5.3](https://docs.espressif.com/projects/esp-idf/en/v5.3.2/esp32/g
 
 ```sh
 cd gatekeeper
-idf.py set-target esp32 flash
+idf.py set-target esp32 flash      # or esp32s3
 pip install -r requirements.txt
 python3 gatekeeper.py setup --ssid "My Wi-Fi"
 ```

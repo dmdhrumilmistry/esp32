@@ -19,7 +19,8 @@ import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "client")]
+import p2ptun_proto  # noqa: E402
 from wg_client import WgClient, ping  # noqa: E402
 
 BUILD = Path(__file__).resolve().parents[1] / "firmware/build-emulator"
@@ -169,6 +170,17 @@ class TestEmulator(unittest.TestCase):
         self.assertEqual(self.http("POST", "/api/peers/enable", {"pubkey": key})[0], 200)
         self.until("handshake", c.handshake)
         self.assertTrue(c.ping(self.ip, dev, 23))
+
+    def test_5_invites(self):
+        links = []
+        for _ in range(2):
+            st, r = self.http("POST", "/api/invites", {"name": "phone"})
+            self.assertEqual(st, 200, r)
+            links.append(p2ptun_proto.parse_invite(r["link"]))  # refuses a link without a complete secret
+        self.assertNotEqual(links[0]["secret"], links[1]["secret"])
+        self.assertEqual(links[0]["cfg"]["device"]["wg_pub"], self.state()["device"]["wg_pub"])
+        self.assertEqual(self.http("POST", "/api/invites/revoke", {"id": r["id"]})[0], 200)
+        self.assertEqual([i["state"] for i in self.state()["invites"]], ["revoked", "pending"])
 
     def test_5_wake_on_lan(self):
         mac = "aa:bb:cc:dd:ee:01"

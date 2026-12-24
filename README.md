@@ -127,7 +127,7 @@ writes it, and then shows the setup Wi-Fi and its password. **First installation
 **Update** keeps them. With Rust installed you can also run it from this repository:
 `cd installer && cargo run --release`. See `--help` for unattended use and for flashing a local image.
 
-The ESP32-S3 images are built by CI but not yet tested on a board.
+The ESP32-S3 images are tested on a board with 16 MB flash, through its built-in USB port.
 
 #### From source (ESP-IDF v5.1–5.x)
 

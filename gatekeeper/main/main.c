@@ -1,6 +1,7 @@
 // A person must press a button on this board before a computer (or an AI agent on it) may do something.
 //
-// Setup over USB, one command per line (see gatekeeper.py setup); answers start with "@gk ":
+// Setup over USB (a serial chip on UART0 or the chip's own USB port), one command per line (see gatekeeper.py setup);
+// answers start with "@gk ":
 //   status                      -> "new" or "ready"
 //   setup <ssid hex> <pass hex> -> "ok <public key> <token> <view key>", later "ip <address>". Only when new. "-" = empty
 //   reset                       -> wipes everything and restarts
@@ -9,6 +10,9 @@
 #include <string.h>
 #include "driver/gpio.h"
 #include "driver/uart.h"
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+#include "driver/usb_serial_jtag.h"
+#endif
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -44,6 +48,26 @@ static bool button_down(void) { return esp_timer_get_time() < s_down_until; }
 static bool button_down(void) { return gpio_get_level(CONFIG_GATEKEEPER_BUTTON) == 0; }
 #endif
 
+// printf() reaches both ports by itself, but commands have to be read from each.
+static void port_open(void)
+{
+    ESP_ERROR_CHECK(uart_driver_install(PORT, 512, 0, 0, NULL, 0));
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 256, .rx_buffer_size = 512};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+#endif
+}
+
+static bool port_read(char *c)
+{
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    if (usb_serial_jtag_read_bytes(c, 1, 0) == 1) {
+        return true;
+    }
+#endif
+    return uart_read_bytes(PORT, c, 1, pdMS_TO_TICKS(10)) == 1;
+}
+
 static void command(char *line)
 {
     char ssid_hex[65], pass_hex[127];
@@ -76,7 +100,7 @@ static void command(char *line)
 
 void app_main(void)
 {
-    ESP_ERROR_CHECK(uart_driver_install(PORT, 512, 0, 0, NULL, 0));
+    port_open();
     ESP_ERROR_CHECK(gk_key_load());
     gk_ask_init();
 #if !CONFIG_GATEKEEPER_EMULATOR
@@ -100,7 +124,7 @@ void app_main(void)
         gpio_set_level(CONFIG_GATEKEEPER_LED, gk_ask_waiting() && esp_timer_get_time() / 200000 % 2);
 #endif
         char c;
-        if (uart_read_bytes(PORT, &c, 1, pdMS_TO_TICKS(10)) != 1 || c == '\r') {
+        if (!port_read(&c) || c == '\r') {
             continue;
         }
         if (c != '\n') {

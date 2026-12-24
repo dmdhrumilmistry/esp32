@@ -6,6 +6,9 @@
 #include "freertos/ringbuf.h"
 #include "freertos/task.h"
 #include "driver/uart.h"
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+#include "driver/usb_serial_jtag.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "link.h"
@@ -23,6 +26,56 @@ static link_go_t s_go;
 static bool s_running;
 static atomic_bool s_full;
 static atomic_uint s_wifi_heard, s_ble_heard, s_lost;
+
+// ---------------------------------------------------------------------------
+// the port: a serial chip on UART0, or the chip's own USB. Answers go to where the last command came from.
+// ---------------------------------------------------------------------------
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+static atomic_bool s_usb;
+#endif
+
+static void port_open(void)
+{
+    ESP_ERROR_CHECK(uart_driver_install(PORT, 256, 4096, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_wait_tx_idle_polling(PORT));
+    ESP_ERROR_CHECK(uart_set_baudrate(PORT, CONFIG_SNIFFER_BAUD));
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 256};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+#endif
+}
+
+static bool port_read(char *c, int ms)
+{
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    if (usb_serial_jtag_read_bytes(c, 1, 0) == 1) {
+        s_usb = true;
+        return true;
+    }
+    ms = ms < 10 ? ms : 10; // then look at the USB port again
+#endif
+    if (uart_read_bytes(PORT, c, 1, pdMS_TO_TICKS(ms)) != 1) {
+        return false;
+    }
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    s_usb = false;
+#endif
+    return true;
+}
+
+static void port_write(const uint8_t *data, size_t len)
+{
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    if (s_usb) {
+        // Not forever: nobody reads after the computer is gone, and the next one may use the other port.
+        if (usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(200)) != (int)len) {
+            s_lost++;
+        }
+        return;
+    }
+#endif
+    uart_write_bytes(PORT, data, len);
+}
 
 // ---------------------------------------------------------------------------
 // records to the computer
@@ -111,7 +164,7 @@ static void writer_task(void *arg)
         if (r) {
             size_t len = link_encode(r, n, out);
             vRingbufferReturnItem(s_queue, r);
-            uart_write_bytes(PORT, out, len);
+            port_write(out, len);
         }
     }
 }
@@ -133,7 +186,7 @@ static bool wait_ms(int ms, int channel)
         }
         char c;
         int left = (int)((end - now) / 1000) + 1;
-        if (uart_read_bytes(PORT, &c, 1, pdMS_TO_TICKS(left < 100 ? left : 100)) != 1) {
+        if (!port_read(&c, left < 100 ? left : 100)) {
             continue;
         }
         if (c != '\n') {
@@ -188,9 +241,7 @@ void app_main(void)
 {
     s_queue = xRingbufferCreate(QUEUE_BYTES, RINGBUF_TYPE_NOSPLIT);
     ESP_ERROR_CHECK(s_queue ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(uart_driver_install(PORT, 256, 4096, 0, NULL, 0));
-    ESP_ERROR_CHECK(uart_wait_tx_idle_polling(PORT));
-    ESP_ERROR_CHECK(uart_set_baudrate(PORT, CONFIG_SNIFFER_BAUD));
+    port_open();
     esp_log_level_set("*", ESP_LOG_NONE); // log lines would end up inside records
     ESP_ERROR_CHECK(xTaskCreate(writer_task, "writer", 3072, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     check("Radio start-up", radio_init());

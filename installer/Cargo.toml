@@ -2,7 +2,7 @@
 name = "esp32-installer"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 description = "Installs p2ptun or Sentinel on an ESP32 board from Windows, macOS or Linux"
 repository = "https://github.com/dmdhrumilmistry/esp32"
 publish = false

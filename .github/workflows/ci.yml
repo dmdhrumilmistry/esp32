@@ -133,6 +133,8 @@ jobs:
         run: make -C tests/host && /tmp/venv/bin/python tests/test_core.py -v
       - name: Build for the board
         run: . $IDF_PATH/export.sh && idf.py set-target esp32 build
+      - name: Build for an ESP32-S3 board
+        run: . $IDF_PATH/export.sh && idf.py -B build-s3 -D SDKCONFIG=build-s3/sdkconfig -D IDF_TARGET=esp32s3 build
       - name: Build for the emulator
         run: |
           . $IDF_PATH/export.sh
@@ -176,6 +178,8 @@ jobs:
         run: make -C tests/host && /tmp/venv/bin/python tests/test_core.py -v
       - name: Build for the board
         run: . $IDF_PATH/export.sh && idf.py set-target esp32 build
+      - name: Build for an ESP32-S3 board
+        run: . $IDF_PATH/export.sh && idf.py -B build-s3 -D SDKCONFIG=build-s3/sdkconfig -D IDF_TARGET=esp32s3 build
       - name: Build for the emulator
         run: |
           . $IDF_PATH/export.sh

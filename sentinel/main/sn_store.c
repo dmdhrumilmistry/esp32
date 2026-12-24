@@ -4,6 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
+#include "nvs_flash.h"
 
 static const char *NS = "sentinel";
 static sn_store_t s;
@@ -175,17 +176,6 @@ esp_err_t sn_store_save_devices(void)
     return err;
 }
 
-esp_err_t sn_store_factory_reset(void)
-{
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = nvs_erase_all(h);
-    if (err == ESP_OK) {
-        err = nvs_commit(h);
-    }
-    nvs_close(h);
-    return err;
-}
+// Erases the flash itself: deleting the entries would leave the passwords readable in it.
+// Nothing can be saved after this: restart.
+esp_err_t sn_store_factory_reset(void) { return nvs_flash_erase(); }

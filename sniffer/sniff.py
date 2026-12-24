@@ -212,8 +212,8 @@ class World:
 class Board:
     def __init__(self, port, baud):
         import serial
-        self.lost_error = serial.SerialException
-        self.s = serial.serial_for_url(port, baudrate=baud, timeout=0.2, do_not_open=True)
+        self.lost_error, self.write_timeout = serial.SerialException, serial.SerialTimeoutException
+        self.s = serial.serial_for_url(port, baudrate=baud, timeout=0.2, write_timeout=1, do_not_open=True)
         try:  # many boards restart when these lines change
             self.s.dtr = self.s.rts = False
         except (ValueError, OSError):
@@ -222,7 +222,10 @@ class Board:
         self.decoder = Decoder()
 
     def send(self, line):
-        self.s.write(line.encode() + b"\n")
+        try:
+            self.s.write(line.encode() + b"\n")
+        except self.write_timeout:
+            pass  # a built-in USB port that the firmware doesn't read. The missing answer gets reported
 
     def records(self):
         return list(self.decoder.feed(self.s.read(max(1, min(self.s.in_waiting, 65536)))))
