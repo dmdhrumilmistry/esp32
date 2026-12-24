@@ -44,21 +44,24 @@ static void unlock(void) { xSemaphoreGive(s_lock); }
 
 static bool expired(const invite_t *v) { return esp_timer_get_time() > v->deadline_us; }
 
-static void b64url(const uint8_t *in, size_t len, char *out, size_t size)
+static bool b64url(const uint8_t *in, size_t len, char *out, size_t size)
 {
-    p2p_b64_encode(in, len, out, size);
+    if (!p2p_b64_encode(in, len, out, size)) {
+        return false;
+    }
     char *w = out;
     for (char *r = out; *r; r++) {
         if (*r == '=') continue;
         *w++ = *r == '+' ? '-' : *r == '/' ? '_' : *r;
     }
     *w = '\0';
+    return true;
 }
 
-int p2p_invite_create(const char *name, const char *acl, uint32_t expires, char secret_b64u[24])
+int p2p_invite_create(const char *name, const char *acl, uint32_t expires, char secret_b64u[P2P_INVITE_SECRET_LEN])
 {
     uint8_t secret[16];
-    if (p2p_random(secret, sizeof(secret)) != 0) {
+    if (p2p_random(secret, sizeof(secret)) != 0 || !b64url(secret, sizeof(secret), secret_b64u, P2P_INVITE_SECRET_LEN)) {
         return 0;
     }
     lock();
@@ -91,7 +94,6 @@ int p2p_invite_create(const char *name, const char *acl, uint32_t expires, char 
         memset(slot, 0, sizeof(*slot)); // never leave an invite with a guessable key
     }
     unlock();
-    b64url(secret, sizeof(secret), secret_b64u, 24);
     mbedtls_platform_zeroize(secret, sizeof(secret));
     return rc == 0 ? id : 0;
 }

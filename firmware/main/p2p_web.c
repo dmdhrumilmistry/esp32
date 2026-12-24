@@ -680,7 +680,7 @@ static esp_err_t h_invite_create(httpd_req_t *req)
     REQUIRE_AUTH(req);
     cJSON *j = read_json(req);
     const char *name = j ? jstr(j, "name") : NULL;
-    char acl[P2P_ACL_TEXT_LEN] = "", pname[P2P_NAME_LEN] = "", secret[24];
+    char acl[P2P_ACL_TEXT_LEN] = "", pname[P2P_NAME_LEN] = "", secret[P2P_INVITE_SECRET_LEN];
     uint32_t expires = 0;
     bool has_acl, has_exp;
     const char *err = !valid_name(name) ? "name: 1-23 chars of letters, digits, space, - _ ."
