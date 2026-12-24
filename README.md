@@ -101,16 +101,43 @@ Known limits, by design (keeping it simple):
 
 ## Quick start
 
-### 1. Flash the ESP32 (ESP-IDF v5.1–5.x)
+### 1. Flash the ESP32
+
+#### With the installer (Windows, macOS, Linux)
+
+Download it from the [latest release](https://github.com/dmdhrumilmistry/esp32/releases/latest), connect the
+board with a USB **data** cable and run it. On boards with two USB ports, use the one for programming
+(marked `PROG` on the Edgehax S3-PRO).
+
+| System | File |
+|---|---|
+| Windows | `esp32-installer-windows-x64.exe` |
+| macOS, Apple silicon / Intel | `esp32-installer-macos-arm64` / `esp32-installer-macos-x64` |
+| Linux, x86-64 / ARM64 | `esp32-installer-linux-x64` / `esp32-installer-linux-arm64` |
+
+On macOS and Linux, download it in a terminal (with your system's file name):
+
+```bash
+curl -fLO https://github.com/dmdhrumilmistry/esp32/releases/latest/download/esp32-installer-macos-arm64
+chmod +x esp32-installer-macos-arm64 && ./esp32-installer-macos-arm64
+```
+
+It asks what to install, detects the chip (ESP32 or ESP32-S3), downloads the matching firmware, checks and
+writes it, and then shows the setup Wi-Fi and its password. **First installation** erases saved settings;
+**Update** keeps them. With Rust installed you can also run it from this repository:
+`cd installer && cargo run --release`. See `--help` for unattended use and for flashing a local image.
+
+The ESP32-S3 images are built by CI but not yet tested on a board.
+
+#### From source (ESP-IDF v5.1–5.x)
 
 ```bash
 cd firmware
-idf.py set-target esp32        # CI-built target; S3/C3 should work but are untested
+idf.py set-target esp32        # or esp32s3
 idf.py build flash monitor
 ```
 
 Any ESP32 with 4 MB flash works. Boards with PSRAM give more headroom for the relay TLS connections.
-CI builds the firmware on every push, and the binaries are attached to the workflow run.
 
 ### 2. First-time setup
 
@@ -181,6 +208,7 @@ firmware/                      ESP-IDF project
   main/p2p_auth.c              password hashing and sessions
   main/p2p_guess.c             limits on password guessing (portable, host-tested)
   components/esp_wireguard/    vendored trombik/esp_wireguard (BSD-3) + small patch, see PATCHES.md
+installer/                     Rust installer for Windows, macOS and Linux
 client/p2ptun.py               desktop CLI client (genkey / join / up / resolve)
 web/                           browser client for any OS: index.html, app.js, p2ptun-proto.js (no deps)
 docs/PROTOCOL.md               wire protocol and design

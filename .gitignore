@@ -37,3 +37,5 @@ gatekeeper/sdkconfig.old
 gatekeeper/managed_components/
 gatekeeper/dependencies.lock
 gatekeeper/tests/host/gk_host
+# Installer
+installer/target/

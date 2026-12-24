@@ -1,0 +1,21 @@
+[package]
+name = "esp32-installer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Installs p2ptun or Sentinel on an ESP32 board from Windows, macOS or Linux"
+repository = "https://github.com/dmdhrumilmistry/esp32"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+espflash = { version = "4.7", default-features = false, features = ["serialport"] }
+ratatui = "0.30"
+serialport = { version = "4.7", default-features = false }
+sha2 = "0.10"
+ureq = "3"
+
+[profile.release]
+lto = true
+strip = true
