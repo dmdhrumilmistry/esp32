@@ -35,7 +35,8 @@ async function run(req) {
       try { return P2P.parseDeviceConfig(req.text); } catch (e) { return { error: e.message }; }
     case "wgconfig": return { conf: P2P.wgConfig(req.priv, req.cfg, req.endpoint, req.listen_port, req.lan) };
     case "pick":
-      try { return P2P.pickEndpoint(req.ack, req.client_ip, req.away); } catch (e) { return { error: e.message }; }
+      try { return P2P.pickEndpoint(req.ack, req.client_ip, req.away, req.client_ip6); } catch (e) { return { error: e.message }; }
+    case "candidate": return { ip: P2P.candidateIp(req.line) };
     case "lock": {
       const locked = await P2P.lockKey(P2P.unb64(req.priv), req.pass);
       const back = P2P.b64(await P2P.unlockKey(locked, req.pass));
@@ -54,7 +55,7 @@ async function run(req) {
       } catch (e) { return { error: e.message }; }
     }
     case "rendezvous": {
-      const ack = await P2P.rendezvous(req.cfg, P2P.unb64(req.priv), { ep: req.ep, timeoutMs: req.timeout_ms || 6000 });
+      const ack = await P2P.rendezvous(req.cfg, P2P.unb64(req.priv), { ep: req.ep, ep6: req.ep6, timeoutMs: req.timeout_ms || 6000 });
       return { ack };
     }
     default: throw new Error("unknown cmd " + req.cmd);

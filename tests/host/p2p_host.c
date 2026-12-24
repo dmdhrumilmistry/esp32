@@ -26,6 +26,7 @@
 #include "p2p_portmap_proto.h"
 #include "p2p_acl.h"
 #include "p2p_guess.h"
+#include "p2p_ip6.h"
 #include "p2p_wol.h"
 
 static int urandom(void *ctx, unsigned char *out, size_t len)
@@ -260,6 +261,18 @@ int main(int argc, char **argv)
             if (!(wait = p2p_guess_locked(&g, ip, now))) p2p_guess_result(&g, ip, now, correct);
             printf("%u\n", wait);
         }
+    } else if (!strcmp(cmd, "ep6") && argc == 3) {
+        uint8_t ip[16];
+        uint16_t port;
+        if (!p2p_ip6_parse_ep(argv[2], ip, &port)) return 1;
+        p2p_hex_encode(ip, 16, hex);
+        printf("%s %u\n", hex, port);
+    } else if (!strcmp(cmd, "ip6-allowed") && argc == 3) { // exact-size heap copy: ASan catches reads past the end
+        size_t n = strlen(argv[2]) / 2;
+        uint8_t *pkt = malloc(n ? n : 1);
+        hexarg(argv[2], pkt, n);
+        puts(p2p_ip6_allowed(pkt, n, 51820) ? "allow" : "drop");
+        free(pkt);
     } else if (!strcmp(cmd, "private") && argc == 3) {
         unsigned a, b, c, d;
         if (sscanf(argv[2], "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 2;

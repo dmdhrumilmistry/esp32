@@ -141,14 +141,15 @@
     try {
       const priv = await privateKey();
       log("Finding this network's public address…");
-      const myIp = await P2P.publicIpWebRTC();
-      log(myIp ? `public IP ${myIp}` : "public IP unknown (WebRTC blocked); that's fine");
+      const { v4: myIp, v6: myIp6 } = await P2P.publicIpsWebRTC();
+      log(myIp || myIp6 ? `public IP ${[myIp, myIp6].filter(Boolean).join(" and ")}` : "public IP unknown (WebRTC blocked); that's fine");
       log("Knocking via Nostr relays (encrypted)…");
       // If the device turns out to be reachable only by hole punching, it punches towards this guess.
-      const ack = await P2P.rendezvous(state.config, priv, { ep: myIp ? `${myIp}:${PUNCH_PORT}` : undefined, log });
+      const ack = await P2P.rendezvous(state.config, priv, { ep: myIp ? `${myIp}:${PUNCH_PORT}` : undefined,
+                                                              ep6: myIp6 ? `[${myIp6}]:${PUNCH_PORT}` : undefined, log });
       log(`device answered (${ack.via || "?"})`);
       if (gen !== resultGen) return; // key or device config changed (e.g. "Forget key") meanwhile
-      showResult(P2P.b64(priv), ack, myIp, false);
+      showResult(P2P.b64(priv), ack, myIp, false, myIp6);
       $("result").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) {
       if (gen === resultGen) msg("m-go", e.message);
@@ -156,18 +157,18 @@
       $("go").disabled = !(state.pub && state.config);
     }
   };
-  function showResult(privB64, ack, myIp, away) {
-    const pick = P2P.pickEndpoint(ack, myIp, away);
+  function showResult(privB64, ack, myIp, away, myIp6) {
+    const pick = P2P.pickEndpoint(ack, myIp, away, myIp6);
     const conf = P2P.wgConfig(privB64, state.config, pick.endpoint, pick.direct ? null : PUNCH_PORT, pick.lan);
     $("r-ep").textContent = pick.endpoint;
-    $("r-via").textContent = { upnp: "router mapping (UPnP)", natpmp: "router mapping (NAT-PMP)", manual: "manual endpoint",
+    $("r-via").textContent = pick.v6 ? "IPv6" : { upnp: "router mapping (UPnP)", natpmp: "router mapping (NAT-PMP)", manual: "manual endpoint",
                                stun: "hole punching" }[ack.via] || ack.via || "";
-    $("r-via").className = "pill " + (pick.direct ? "ok" : "warn");
+    $("r-via").className = "pill " + (pick.direct || pick.v6 ? "ok" : "warn");
     const notes = $("r-notes"); notes.textContent = "";
     for (const n of pick.notes) { const d = document.createElement("div"); d.className = "note"; d.textContent = n; notes.append(d); }
-    show("r-away", pick.home && !!ack.ep);
+    show("r-away", pick.home && !pick.v6 && !!ack.ep);
     $("r-away").textContent = away ? "Make one for use on this network" : "Make one for use away from here";
-    $("r-away").onclick = () => showResult(privB64, ack, myIp, !away);
+    $("r-away").onclick = () => showResult(privB64, ack, myIp, !away, myIp6);
     $("r-conf").value = conf;
     showQr(conf);
     show("result", true);

@@ -76,6 +76,7 @@ td.v{word-break:normal;white-space:nowrap}
     <div class="grid">
       <div><div class="k">Clients dial</div><div class="v" id="d-reach"></div></div>
       <div><div class="k">Public endpoint (STUN)</div><div class="v" id="d-pub"></div></div>
+      <div><div class="k">Public IPv6 endpoint</div><div class="v" id="d-pub6"></div></div>
       <div><div class="k">LAN subnet exposed</div><div class="v" id="d-lan"></div></div>
       <div><div class="k">Tunnel address</div><div class="v" id="d-tun"></div></div>
       <div><div class="k">Signaling relays</div><div class="v" id="d-relays"></div></div>
@@ -332,10 +333,11 @@ async function refresh() {
 function render() {
   const d = state.device;
   $("d-pub").textContent = d.public_ep || "discovering… (is UDP blocked?)";
+  $("d-pub6").textContent = d.public_ep6 || "none on this network";
   $("d-reach").textContent = d.reach_ep ? d.reach_ep + "  (" + d.reach_via + ")" : "unknown yet";
   $("d-reach-status").textContent = d.reach_status;
   $("d-reach-hint").textContent = d.reach_via === "stun"
-    ? "Hole-punching only: the desktop Python client works from most networks, but phones / the stock WireGuard app usually need a router mapping. Enable UPnP or NAT-PMP on your router, or forward UDP " + (d.lan_ep || "51820") + " and set the endpoint override below."
+    ? (d.public_ep6 ? "Phones on networks with IPv6 can connect over IPv6. Everywhere else: hole" : "Hole") + "-punching only: the desktop Python client works from most networks, but phones / the stock WireGuard app usually need a router mapping. Enable UPnP or NAT-PMP on your router, or forward UDP " + (d.lan_ep || "51820") + " and set the endpoint override below."
     : (d.reach_ep ? "Directly reachable: any WireGuard client (phones, Windows, macOS, Linux) can connect." : "");
   const fe = $("f-ep").endpoint;
   if (!dirty.has("f-ep")) fe.value = d.ep_override || "";

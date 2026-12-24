@@ -221,6 +221,7 @@ static void handle_knock(const p2p_peer_t *peer, peer_state_t *ps, const cJSON *
     const cJSON *ts = cJSON_GetObjectItem(msg, "ts");
     const cJSON *nonce = cJSON_GetObjectItem(msg, "n");
     const cJSON *ep = cJSON_GetObjectItem(msg, "ep");
+    const cJSON *ep6 = cJSON_GetObjectItem(msg, "ep6");
     const cJSON *lan = cJSON_GetObjectItem(msg, "lan");
     uint8_t nonce_bin[16];
     size_t nonce_len = cJSON_IsString(nonce) ? strlen(nonce->valuestring) : 0;
@@ -245,17 +246,27 @@ static void handle_knock(const p2p_peer_t *peer, peer_state_t *ps, const cJSON *
     }
     ps->last_ts = t;
 
-    char my_ep[80] = "", my_lan_ep[24] = "", stun_ep[24] = "";
+    char my_ep[80] = "", my_lan_ep[24] = "", stun_ep[24] = "", my_ep6[P2P_EP6_LEN] = "";
     const char *via = "";
     p2p_reach_endpoint(my_ep, sizeof(my_ep), &via);
     p2p_tunnel_lan_endpoint(my_lan_ep, sizeof(my_lan_ep));
     bool have_stun = p2p_tunnel_public_endpoint(stun_ep, sizeof(stun_ep));
+    p2p_tunnel_public_endpoint6(my_ep6, sizeof(my_ep6));
 
     // "ep" is optional: desktop clients send the public endpoint of their WireGuard port and we
     // punch towards it; browser/phone clients can't know it and rely on the device being reachable.
-    uint8_t ip[4];
+    uint8_t ip[4], ip6[16];
     uint16_t port;
-    if (cJSON_IsString(ep) && parse_ep(ep->valuestring, ip, &port)) {
+    // With IPv6 on both sides there is no NAT, so "ep6" is exact and punching only has to open our router's
+    // firewall. The client makes the same choice (pickEndpoint in web/p2ptun-proto.js).
+    bool mapped = via[0] && strcmp(via, "stun") != 0;
+    if (!mapped && my_ep6[0] && cJSON_IsString(ep6) && p2p_ip6_parse_ep(ep6->valuestring, ip6, &port)) {
+        esp_err_t err = p2p_tunnel_set_endpoint6(peer->pub, ip6, port);
+        p2p_event_traffic("knock from '%s' at %s (%s)", peer->name, ep6->valuestring, esp_err_to_name(err));
+        if (err != ESP_OK) {
+            return; // peer not loaded in WireGuard
+        }
+    } else if (cJSON_IsString(ep) && parse_ep(ep->valuestring, ip, &port)) {
         // Same public IP => client is behind our NAT; hairpinning often fails, use its LAN address.
         uint8_t lip[4];
         uint16_t lport;
@@ -283,11 +294,11 @@ static void handle_knock(const p2p_peer_t *peer, peer_state_t *ps, const cJSON *
         char *colon = strrchr(pub_ip, ':');
         if (colon) *colon = '\0';
     }
-    char pt[400];
+    char pt[480];
     snprintf(pt, sizeof(pt),
-             "{\"v\":%d,\"t\":\"ack\",\"ts\":%lld,\"n\":\"%s\",\"ep\":\"%s\",\"via\":\"%s\",\"lan\":\"%s\",\"pub_ip\":\"%s\"}",
-             PROTO_VERSION, (long long)now, nonce->valuestring, my_ep, via, my_lan_ep, pub_ip);
-    char content[640];
+             "{\"v\":%d,\"t\":\"ack\",\"ts\":%lld,\"n\":\"%s\",\"ep\":\"%s\",\"via\":\"%s\",\"lan\":\"%s\",\"pub_ip\":\"%s\",\"ep6\":\"%s\"}",
+             PROTO_VERSION, (long long)now, nonce->valuestring, my_ep, via, my_lan_ep, pub_ip, my_ep6);
+    char content[704];
     if (p2p_envelope_seal(ps->key, (const uint8_t *)pt, strlen(pt), content, sizeof(content)) != 0) {
         return;
     }

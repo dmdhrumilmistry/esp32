@@ -10,6 +10,12 @@ CONFIG_WIREGUARD_ESP_NETIF=y
 CONFIG_LWIP_IP_FORWARD=y
 CONFIG_LWIP_IPV4_NAPT=y
 
+# A public IPv6 address for the WireGuard port, for homes whose IPv4 is behind carrier-grade NAT.
+# p2p_tunnel.c drops every other incoming IPv6 connection.
+CONFIG_LWIP_IPV6=y
+CONFIG_LWIP_IPV6_AUTOCONFIG=y
+CONFIG_LWIP_HOOK_IP6_INPUT_CUSTOM=y
+
 # Not for PPP itself: without it, ESP-IDF stores its own pointer in lwIP's netif->state, which the
 # WireGuard interface also uses. The device would then crash as soon as the tunnel is created.
 CONFIG_LWIP_PPP_SUPPORT=y

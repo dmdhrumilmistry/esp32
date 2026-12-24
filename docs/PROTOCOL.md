@@ -45,9 +45,9 @@ have produced it. Blocked or deleted peers are never tried, so they get no answe
 
 ```jsonc
 // client → device
-{"v":1,"t":"knock","ts":1730000000,"n":"9f2c4a1be07d3355","ep":"203.0.113.9:40001","lan":"10.0.0.5:51821"}
+{"v":1,"t":"knock","ts":1730000000,"n":"9f2c4a1be07d3355","ep":"203.0.113.9:40001","lan":"10.0.0.5:51821","ep6":"[2001:db8:1::9]:51821"}
 // device → client
-{"v":1,"t":"ack","ts":1730000001,"n":"9f2c4a1be07d3355","ep":"198.51.100.20:51820","via":"upnp","lan":"192.168.1.50:51820","pub_ip":"198.51.100.20"}
+{"v":1,"t":"ack","ts":1730000001,"n":"9f2c4a1be07d3355","ep":"198.51.100.20:51820","via":"upnp","lan":"192.168.1.50:51820","pub_ip":"198.51.100.20","ep6":"[2001:db8::50]:51820"}
 ```
 
 * `ts`: Unix time. The device rejects |skew| > 120 s and any `ts` ≤ the last accepted one for that
@@ -65,6 +65,10 @@ have produced it. Blocked or deleted peers are never tried, so they get no answe
 * `lan`: local endpoint. `pub_ip` (ack): the device's public IP from STUN. If the client's public IP
   equals `pub_ip` they're behind the same NAT, and the client dials `lan` instead (most routers don't
   support hairpinning). This works even when `ep` is a DNS name.
+* `ep6` (**optional** in the knock, `""` in the ack if there is none): `[address]:port` on a public IPv6
+  address. If both sides send one and `via` is `stun` or empty, the client dials the device's `ep6` and the
+  device punches towards the client's. IPv6 has no NAT, so the browser client knows its exact endpoint here:
+  its address plus `ListenPort` 51821.
 
 ## Nostr event
 
@@ -87,6 +91,12 @@ only work if the device can be dialled directly. The device tries to make that t
    it's private (double NAT or CGNAT), or it differs from what STUN sees, the mapping isn't advertised.
    The UPnP description and control URLs must point at the gateway itself.
 3. An admin can set a **manual endpoint** (a router port forward, optionally a DDNS name).
+4. **IPv6**: if none of the above works and both networks have IPv6, the tunnel runs over it. That covers the
+   common case of a provider with carrier-grade NAT for IPv4. If the router's firewall blocks incoming IPv6, a
+   knock makes the device send first, which opens it for that client's current address.
+
+The device has no NAT in front of its IPv6 address, so it drops every incoming IPv6 packet except ICMPv6,
+the WireGuard port and replies to its own connections (`firmware/main/p2p_ip6.c`). The admin page is IPv4 only.
 
 Opening the port is low-risk: only WireGuard listens on it, and WireGuard drops every packet that
 isn't authenticated by an authorized key (it doesn't even reply). If none of this is available,
@@ -96,7 +106,7 @@ isn't authenticated by an authorized key (it doesn't even reply). If none of thi
 |---|---|---|
 | Python client `up` (Linux) | ✅ | ✅ unless both sides are behind symmetric NAT |
 | Python client `resolve` + WireGuard app (Windows/macOS) | ✅ | ✅ if imported within ~30 s |
-| Browser client + WireGuard app (Android, iOS, any OS) | ✅ | ⚠️ only with port-preserving, permissive NAT |
+| Browser client + WireGuard app (Android, iOS, any OS) | ✅ | ✅ with IPv6 on both networks, else ⚠️ only with port-preserving, permissive NAT |
 
 ## Hole punching
 

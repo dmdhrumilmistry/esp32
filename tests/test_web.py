@@ -153,6 +153,31 @@ class TestWebConfig(unittest.TestCase):
         conf = js(cmd="wgconfig", priv="P", cfg=cfg, endpoint=home["endpoint"], listen_port=None, lan=True)["conf"]
         self.assertIn("AllowedIPs = 10.77.0.1/32\n", conf)
 
+    def test_ipv6(self):
+        ack = {"ep": "198.51.100.20:51820", "via": "stun", "lan": "192.168.1.50:51820", "ep6": "[2001:db8::50]:51820"}
+        for ip in ("203.0.113.9", "198.51.100.20", None):              # away, at home, unknown: the same config
+            r = js(cmd="pick", ack=ack, client_ip=ip, client_ip6="2001:db8:1::9")
+            self.assertEqual((r["endpoint"], r["lan"], r["v6"]), (ack["ep6"], False, True), ip)
+        cfg = js(cmd="parse_config", text=json.dumps(DEVICE_BLOB))
+        conf = js(cmd="wgconfig", priv="P", cfg=cfg, endpoint=r["endpoint"], listen_port=51821, lan=r["lan"])["conf"]
+        self.assertIn("Endpoint = [2001:db8::50]:51820\n", conf)
+        self.assertIn("AllowedIPs = 10.77.0.1/32, 192.168.1.0/24\n", conf)
+        self.assertEqual(js(cmd="pick", ack=dict(ack, ep=""), client_ip=None, client_ip6="2001:db8:1::9")["endpoint"], ack["ep6"])
+        # IPv4 if a port mapping works, or if either side has no IPv6
+        for a, ip6 in ((dict(ack, via="manual"), "2001:db8:1::9"), (ack, None), (dict(ack, ep6=""), "2001:db8:1::9")):
+            self.assertEqual(js(cmd="pick", ack=a, client_ip="203.0.113.9", client_ip6=ip6)["endpoint"], ack["ep"])
+        for bad in ("[2001:db8::50]:51820\nPostUp = x", "2001:db8::50:51820", "[2001:db8::50]:0", "[2001:db8::50]", "[evil.example]:1"):
+            self.assertIn("error", js(cmd="pick", ack=dict(ack, ep6=bad), client_ip=None, client_ip6="2001:db8:1::9"), bad)
+
+    def test_webrtc_candidates(self):
+        def ip(addr, typ):
+            return js(cmd="candidate", line=f"candidate:1 1 udp 2113937151 {addr} 54321 typ {typ} raddr 0.0.0.0 rport 0")["ip"]
+        self.assertEqual(ip("203.0.113.9", "srflx"), {"v4": "203.0.113.9"})
+        self.assertEqual(ip("2001:db8::9", "srflx"), {"v6": "2001:db8::9"})
+        self.assertEqual(ip("2405:201:0:1::9", "host"), {"v6": "2405:201:0:1::9"})
+        for addr in ("192.168.1.5", "fe80::1", "fd00::1", "4be0c1de-1234.local"):
+            self.assertIsNone(ip(addr, "host"), addr)
+
     def test_config_injection_is_refused(self):
         evil = "\n[Interface]\nPostUp = touch /tmp/owned"
         for ack in ({"ep": "1.2.3.4:1" + evil}, {"ep": "1.2.3.4:1", "lan": "192.168.1.5:1" + evil}, {"ep": "1.2.3.4"}, {"ep": "a b:1"}):

@@ -261,6 +261,7 @@
   const isIp = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split(".").every((n) => Number(n) < 256);
   const isNet = (s) => { const [ip, bits, more] = String(s).split("/"); return more === undefined && isIp(ip) && /^\d{1,2}$/.test(bits || "") && Number(bits) <= 32; };
   const isEndpoint = (s) => { const m = /^[A-Za-z0-9.-]{1,63}:(\d{1,5})$/.exec(s); return !!m && Number(m[1]) > 0 && Number(m[1]) < 65536; };
+  const isEndpoint6 = (s) => { const m = /^\[[0-9a-fA-F:]{2,45}\]:(\d{1,5})$/.exec(s); return !!m && Number(m[1]) > 0 && Number(m[1]) < 65536; };
 
   // Accepts the JSON shown by the device web UI, or the whole `p2ptun.py join '...'` command.
   function parseDeviceConfig(text) {
@@ -302,21 +303,28 @@
   const hostOf = (ep) => ep.slice(0, ep.lastIndexOf(":"));
 
   // Decide what the WireGuard app should dial. clientIp: our public IP if known (WebRTC).
-  // away: use the public address even on the device's own network.
-  function pickEndpoint(ack, clientIp, away) {
+  // away: use the public address even on the device's own network. clientIp6: our public IPv6, if any.
+  function pickEndpoint(ack, clientIp, away, clientIp6) {
     const notes = [];
-    const ep = ack.ep || "", lan = ack.lan || "";
-    if ((ep && !isEndpoint(ep)) || (lan && !isEndpoint(lan))) throw new Error("the device sent an invalid address");
+    const ep = ack.ep || "", lan = ack.lan || "", ep6 = ack.ep6 || "";
+    if ((ep && !isEndpoint(ep)) || (lan && !isEndpoint(lan)) || (ep6 && !isEndpoint6(ep6))) throw new Error("the device sent an invalid address");
     // Same public IP as the device => same network (pub_ip is the device's STUN address, so this
     // also works when ep is a DNS name). Only then use the LAN address.
     const devPubIp = ack.pub_ip || (ep ? hostOf(ep) : "");
     const home = !!(lan && clientIp && devPubIp && devPubIp === clientIp);
+    const direct = ack.via === "upnp" || ack.via === "natpmp" || ack.via === "manual";
+    // No port mapping, but IPv6 on both sides: no NAT is in the way. The device makes the same choice when it
+    // punches (handle_knock). The tunnel carries only IPv4, so routing the LAN into it can't cut off this
+    // endpoint, and the config works both at home and away.
+    if (!direct && ep6 && clientIp6) {
+      notes.push("This config connects over IPv6, on this network and away from it. If it doesn't connect on another network, open this page there and press the button again while WireGuard is on: that makes the device open its router's firewall for you.");
+      return { endpoint: ep6, direct, lan: false, home, v6: true, notes };
+    }
     if (home && !away) {
       notes.push("You're on the same network as the device, so this config uses its LAN address and only works here.");
       return { endpoint: lan, direct: true, lan: true, home, notes };
     }
     if (!ep) throw new Error("the device doesn't know a reachable address yet; try again in a minute");
-    const direct = ack.via === "upnp" || ack.via === "natpmp" || ack.via === "manual";
     if (!direct) {
       notes.push("The device has no router port mapping (UPnP/NAT-PMP off). The stock WireGuard app can only connect if NATs on both sides cooperate. If it doesn't connect, enable UPnP/NAT-PMP on the device's router or set a port forward + endpoint override in the device UI.");
     }
@@ -394,12 +402,13 @@
     return m;
   }
 
-  // Knock with this client's WireGuard key and resolve with the device's ack ({ep, via, lan}).
+  // Knock with this client's WireGuard key and resolve with the device's ack ({ep, via, lan, ep6}).
   async function rendezvous(cfg, privKey, opts = {}) {
     const key = await envelopeKey(privKey, unb64(cfg.device.wg_pub, 32));
     const nonce = hex(random(8));
     const knock = { v: PROTO_VERSION, t: "knock", ts: Math.floor(Date.now() / 1000), n: nonce };
     if (opts.ep) knock.ep = opts.ep;
+    if (opts.ep6) knock.ep6 = opts.ep6;
     if (opts.lan) knock.lan = opts.lan;
     return exchange(cfg, key, knock, (m) => {
       if (m.v !== PROTO_VERSION || m.t !== "ack" || m.n !== nonce) return undefined;
@@ -448,20 +457,31 @@
     return { ...invite.cfg, name: String(reply.name || invite.name), address: reply.address };
   }
 
-  // Public IPv4 of this browser via a WebRTC STUN (srflx) candidate. null if unavailable.
-  function publicIpWebRTC(stunUrls = DEFAULT_STUN, timeoutMs = 3000) {
-    if (!root.RTCPeerConnection) return Promise.resolve(null);
+  // The public address in a WebRTC candidate: { v4 } from STUN, { v6 } if it's a global address (2000::/3;
+  // without NAT it may only show up as a "host" candidate), otherwise null.
+  function candidateIp(line) {
+    const m = / ([0-9a-fA-F.:]+) \d+ typ (srflx|host)/.exec(line || "");
+    if (!m) return null;
+    if (m[2] === "srflx" && isIp(m[1])) return { v4: m[1] };
+    return /^[23][0-9a-fA-F]{3}:[0-9a-fA-F:]+$/.test(m[1]) ? { v6: m[1] } : null;
+  }
+
+  // Public addresses of this browser via WebRTC STUN: {v4, v6}, each null if unavailable.
+  function publicIpsWebRTC(stunUrls = DEFAULT_STUN, timeoutMs = 3000) {
+    const ips = { v4: null, v6: null };
+    if (!root.RTCPeerConnection) return Promise.resolve(ips);
     return new Promise((resolve) => {
-      let pc;
-      const end = (ip) => { try { pc.close(); } catch (e) { /* ignore */ } resolve(ip); };
-      try { pc = new root.RTCPeerConnection({ iceServers: [{ urls: stunUrls }] }); } catch (e) { resolve(null); return; }
-      const t = setTimeout(() => end(null), timeoutMs);
+      let pc, t;
+      const end = () => { clearTimeout(t); try { pc.close(); } catch (e) { /* ignore */ } resolve(ips); };
+      try { pc = new root.RTCPeerConnection({ iceServers: [{ urls: stunUrls }] }); } catch (e) { resolve(ips); return; }
+      t = setTimeout(end, timeoutMs);
       pc.onicecandidate = (e) => {
-        const m = e.candidate && / (\d+\.\d+\.\d+\.\d+) \d+ typ srflx/.exec(e.candidate.candidate);
-        if (m) { clearTimeout(t); end(m[1]); }
+        if (!e.candidate) { end(); return; } // that was all of them
+        Object.assign(ips, candidateIp(e.candidate.candidate));
+        if (ips.v4 && ips.v6) end();
       };
       pc.createDataChannel("p2ptun");
-      pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => { clearTimeout(t); end(null); });
+      pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(end);
     });
   }
 
@@ -493,7 +513,7 @@
     schnorrPubkey, schnorrSign, nostrEvent,
     envelopeKey, envelopeSeal, envelopeOpen,
     parseDeviceConfig, wgConfig, pickEndpoint,
-    parseAck, rendezvous, publicIpWebRTC,
+    parseAck, rendezvous, candidateIp, publicIpsWebRTC,
     parseInvite, pairKey, pair,
     lockKey, unlockKey,
   };
