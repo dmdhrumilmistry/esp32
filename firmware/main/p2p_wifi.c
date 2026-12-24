@@ -75,10 +75,14 @@ esp_err_t p2p_wifi_start_setup_ap(const char *pass) { return start_ethernet(); }
 // ---------------------------------------------------------------------------
 // Wi-Fi
 // ---------------------------------------------------------------------------
+static esp_netif_t *s_sta;
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        esp_netif_create_ip6_linklocal(s_sta); // the router then announces the prefix for a public address
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         // Don't block the default event loop; each connect attempt already takes seconds.
         xEventGroupClearBits(s_events, GOT_IP);
@@ -95,7 +99,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 esp_err_t p2p_wifi_start_sta(const char *ssid, const char *pass)
 {
     common_init();
-    esp_netif_create_default_wifi_sta();
+    s_sta = esp_netif_create_default_wifi_sta();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM)); // the password is saved only in our own settings

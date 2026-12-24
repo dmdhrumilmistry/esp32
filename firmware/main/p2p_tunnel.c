@@ -9,6 +9,7 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_timer.h"
 #include "lwip/netif.h"
 #include "lwip/ip_addr.h"
@@ -210,6 +211,50 @@ bool p2p_tunnel_public_endpoint(char *out, size_t len)
         return false;
     }
     snprintf(out, len, "%u.%u.%u.%u:%u", s_pub_ip[0], s_pub_ip[1], s_pub_ip[2], s_pub_ip[3], s_pub_port);
+    return true;
+}
+
+// Runs for every IPv6 packet that reaches the device. Unlike IPv4 there is no NAT in front of it, and the
+// web server listens on IPv6 as well.
+int lwip_hook_ip6_input(struct pbuf *p, struct netif *inp)
+{
+    if (!ip6_addr_isany(netif_ip6_addr(inp, 0)) && p2p_ip6_allowed(p->payload, p->len, CONFIG_P2PTUN_WG_PORT)) {
+        return 0;
+    }
+    pbuf_free(p);
+    return 1;
+}
+
+typedef struct {
+    bool found;
+    ip6_addr_t ip;
+} ip6_ctx_t;
+
+static esp_err_t do_find_ip6(void *arg)
+{
+    ip6_ctx_t *c = arg;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    struct netif *n = sta ? esp_netif_get_netif_impl(sta) : NULL;
+    for (int i = 0; n && i < LWIP_IPV6_NUM_ADDRESSES && !c->found; i++) {
+        if (ip6_addr_ispreferred(netif_ip6_addr_state(n, i)) &&
+            p2p_ip6_is_global((const uint8_t *)netif_ip6_addr(n, i)->addr)) {
+            c->ip = *netif_ip6_addr(n, i);
+            c->found = true;
+        }
+    }
+    return ESP_OK;
+}
+
+bool p2p_tunnel_public_endpoint6(char *out, size_t len)
+{
+    ip6_ctx_t c = {0};
+    char ip[IP6ADDR_STRLEN_MAX];
+    esp_netif_tcpip_exec(do_find_ip6, &c);
+    ip6_addr_clear_zone(&c.ip);
+    if (!c.found || !ip6addr_ntoa_r(&c.ip, ip, sizeof(ip))) {
+        return false;
+    }
+    snprintf(out, len, "[%s]:%d", ip, CONFIG_P2PTUN_WG_PORT);
     return true;
 }
 
@@ -467,6 +512,17 @@ esp_err_t p2p_tunnel_set_endpoint(const uint8_t pub[32], const uint8_t ip[4], ui
     return esp_netif_tcpip_exec(do_set_endpoint, &e);
 }
 
+esp_err_t p2p_tunnel_set_endpoint6(const uint8_t pub[32], const uint8_t ip[16], uint16_t port)
+{
+    if (!s_wg) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    endpoint_ctx_t e = {.pub = pub, .port = port};
+    IP_SET_TYPE_VAL(e.ip, IPADDR_TYPE_V6);
+    memcpy(ip_2_ip6(&e.ip)->addr, ip, 16);
+    return esp_netif_tcpip_exec(do_set_endpoint, &e);
+}
+
 typedef struct {
     const uint8_t *pub;
     p2p_peer_status_t *out;
@@ -486,7 +542,8 @@ static esp_err_t do_status(void *arg)
     s->out->loaded = true;
     s->out->up = st.up;
     if (!ip_addr_isany(&st.ip) && st.port) {
-        snprintf(s->out->endpoint, sizeof(s->out->endpoint), "%s:%u", ipaddr_ntoa(&st.ip), st.port);
+        snprintf(s->out->endpoint, sizeof(s->out->endpoint), IP_IS_V6(&st.ip) ? "[%s]:%u" : "%s:%u",
+                 ipaddr_ntoa(&st.ip), st.port);
     }
     uint32_t last = st.last_rx > st.last_handshake_rx ? st.last_rx : st.last_handshake_rx;
     s->out->last_rx_s = last ? (int32_t)((sys_now() - last) / 1000) : -1;

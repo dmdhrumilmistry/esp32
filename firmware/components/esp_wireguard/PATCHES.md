@@ -31,6 +31,8 @@ Upstream: https://github.com/trombik/esp_wireguard @ `9217c5be0836e908005301ad2c
 9. **Bug fix, giving up:** after `wireguardif_connect()`, upstream sent a handshake every 5 s forever if the peer
    had left. It now stops after 90 s without an answer (`REKEY_ATTEMPT_TIME`, as in standard WireGuard), and
    starts again when the peer connects or `wireguardif_connect()` is called again.
+10. The UDP socket accepts IPv4 **and** IPv6 (upstream: IPv4 only), so that peers can connect over IPv6 when
+    the device's IPv4 is behind carrier-grade NAT. Inside the tunnel it's still IPv4 only.
 
 lwIP's `netif->state` holds this component's data, so ESP-IDF must keep its own pointer elsewhere. That
 needs `CONFIG_LWIP_PPP_SUPPORT=y` (or a network bridge), otherwise `netif_add()` crashes.

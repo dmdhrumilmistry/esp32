@@ -359,6 +359,7 @@ static esp_err_t h_state(httpd_req_t *req)
     cJSON_AddStringToObject(dev, "tunnel_ip", buf);
     cJSON_AddStringToObject(dev, "lan_subnet", p2p_tunnel_lan_subnet(buf, sizeof(buf)) ? buf : "");
     cJSON_AddStringToObject(dev, "public_ep", p2p_tunnel_public_endpoint(buf, sizeof(buf)) ? buf : "");
+    cJSON_AddStringToObject(dev, "public_ep6", p2p_tunnel_public_endpoint6(buf, sizeof(buf)) ? buf : "");
     cJSON_AddStringToObject(dev, "lan_ep", p2p_tunnel_lan_endpoint(buf, sizeof(buf)) ? buf : "");
     const char *via = "";
     cJSON_AddStringToObject(dev, "reach_ep", p2p_reach_endpoint(buf, sizeof(buf), &via) ? buf : "");

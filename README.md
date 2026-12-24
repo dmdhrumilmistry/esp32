@@ -30,6 +30,7 @@ controls who may connect, and can cut off any active connection instantly.
 * **Reachable from phones too:** the device asks your router to forward its WireGuard port
   (NAT-PMP / UPnP-IGD, verified against STUN), or you set a manual endpoint. The stock WireGuard
   app on any OS can then dial it directly, even from carrier networks where hole punching fails.
+  If your provider puts IPv4 behind carrier-grade NAT, the tunnel runs over **IPv6** when both networks have it.
 * **One-scan pairing:** in the device UI press **Invite a device**, scan the QR code with the
   phone (or open the link on a computer) and tap **Pair**. The key is created on that device and
   authorized automatically with the access rules and expiry you chose. Invites are single-use,
@@ -79,6 +80,7 @@ The reachability panel in the device UI tells you which case you're in.
 | Untrusted LAN (guest Wi-Fi, shared office) | Optional admin UI lockdown: every route answers 403 unless the client comes through the tunnel. |
 | Web UI attacks | PBKDF2-SHA256 password hash, lockout per address after 5 wrong tries (with a limit for all addresses together), random 256-bit `HttpOnly; SameSite=Strict` session cookie, JSON-only POST (CSRF), strict CSP, `X-Frame-Options: DENY`, no external resources, all output via `textContent`. |
 | Router port mapping exposes the device | Only the WireGuard UDP port is mapped. WireGuard silently drops anything not authenticated by an authorized key, and the web UI is never mapped. UPnP/NAT-PMP is spoken only with the default gateway, and a mapping is advertised only when its external IP matches what STUN sees. A fake answer can at worst give a wrong port, so clients fail to connect but are never redirected to another host. WireGuard authentication still applies either way. Turn it off with `CONFIG_P2PTUN_PORTMAP`. |
+| The public IPv6 address exposes the device | Every incoming IPv6 packet is dropped before it reaches a service, except ICMPv6, the WireGuard port and replies to the device's own connections. The web UI can't be opened over IPv6. |
 | Browser client key theft | The key is created and kept in the browser (optional passphrase: PBKDF2-SHA256 310k + AES-GCM). The page loads no third-party code, and its CSP allows only `wss:` connections (relays). It also makes a WebRTC STUN request to Google/Cloudflare to learn the network's public IP, so those servers see that IP. Host it on its **own origin**: every `<user>.github.io/*` Pages site shares one origin, and so one `localStorage`. |
 | Invite link leaks | An invite is single-use, valid 15 minutes, RAM-only and created only by a logged-in admin. Its secret travels in the URL `#fragment`, which browsers never send to the web server, and the client strips it from the address bar. Every pairing is logged, and the admin can revoke a pending invite or block the resulting peer. |
 | Event log flooded by replays | Knocks are de-duplicated on their encrypted content, rejected knocks are coalesced per peer per minute, and knock traffic has its own ring, so it can't evict login or admin events. |
@@ -90,8 +92,8 @@ The reachability panel in the device UI tells you which case you're in.
 into the LAN it sits on.
 
 Known limits, by design (keeping it simple):
-* No relay fallback. Without a router mapping (UPnP/NAT-PMP off, double NAT) phones usually can't
-  connect, and the desktop client's hole punching fails if **both** sides are behind
+* No relay fallback. Without a router mapping (UPnP/NAT-PMP off, double NAT) and without IPv6 on both
+  networks, phones usually can't connect, and the desktop client's hole punching fails if **both** sides are behind
   symmetric / carrier-grade NAT. One cone-NAT side (most home routers) is enough for hole punching.
 * Throughput is a few Mbps (software crypto on a 240 MHz MCU). That's fine for SSH, web UIs, RDP
   and IoT, but not for bulk transfer.
