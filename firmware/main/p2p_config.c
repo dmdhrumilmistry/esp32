@@ -219,20 +219,9 @@ esp_err_t p2p_config_save_peers(void)
     return commit("peers2", s_cfg.peers, sizeof(s_cfg.peers), NULL);
 }
 
-esp_err_t p2p_config_factory_reset(void)
-{
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = nvs_erase_all(h);
-    if (err == ESP_OK) {
-        err = nvs_commit(h);
-    }
-    nvs_close(h);
-    return err;
-}
+// Erases the flash itself. Deleting the entries would leave the keys and passwords readable in it, and the Wi-Fi
+// driver may have saved its own copy. Nothing can be saved after this: restart.
+esp_err_t p2p_config_factory_reset(void) { return nvs_flash_erase(); }
 
 int p2p_config_find_peer(const uint8_t pub[32])
 {
