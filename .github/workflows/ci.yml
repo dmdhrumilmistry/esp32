@@ -108,3 +108,89 @@ jobs:
             sentinel/build/bootloader/bootloader.bin
             sentinel/build/partition_table/partition-table.bin
             sentinel/build/flasher_args.json
+
+  sniffer:
+    name: Sniffer (core tests, firmware build and emulator tests)
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.3.2
+    defaults:
+      run:
+        shell: bash
+        working-directory: sniffer
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory '*'
+      - name: Install QEMU and Python
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential tshark libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0
+          python3 $IDF_PATH/tools/idf_tools.py install qemu-xtensa
+          . $IDF_PATH/export.sh
+          pip install uv
+          uv venv --python 3.12 /tmp/venv
+          uv pip install --python /tmp/venv/bin/python -r requirements.txt 'esptool<5'
+      - name: Core tests
+        run: make -C tests/host && /tmp/venv/bin/python tests/test_core.py -v
+      - name: Build for the board
+        run: . $IDF_PATH/export.sh && idf.py set-target esp32 build
+      - name: Build for the emulator
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py -B build-emulator -D SDKCONFIG=build-emulator/sdkconfig \
+            -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
+      - name: Test it in QEMU
+        run: |
+          . $IDF_PATH/export.sh
+          command -v qemu-system-xtensa && command -v tshark # the test skips itself without them: fail instead
+          /tmp/venv/bin/python tests/test_emulator.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sniffer-firmware
+          path: |
+            sniffer/build/sniffer.bin
+            sniffer/build/bootloader/bootloader.bin
+            sniffer/build/partition_table/partition-table.bin
+            sniffer/build/flasher_args.json
+
+  gatekeeper:
+    name: Gatekeeper (core tests, firmware build and emulator tests)
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.3.2
+    defaults:
+      run:
+        shell: bash
+        working-directory: gatekeeper
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory '*'
+      - name: Install QEMU and Python
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0
+          python3 $IDF_PATH/tools/idf_tools.py install qemu-xtensa
+          . $IDF_PATH/export.sh
+          pip install uv
+          uv venv --python 3.12 /tmp/venv
+          uv pip install --python /tmp/venv/bin/python -r requirements.txt 'esptool<5'
+      - name: Core tests
+        run: make -C tests/host && /tmp/venv/bin/python tests/test_core.py -v
+      - name: Build for the board
+        run: . $IDF_PATH/export.sh && idf.py set-target esp32 build
+      - name: Build for the emulator
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py -B build-emulator -D SDKCONFIG=build-emulator/sdkconfig \
+            -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
+      - name: Test it in QEMU
+        run: |
+          . $IDF_PATH/export.sh
+          command -v qemu-system-xtensa  # the test skips itself without them: fail instead
+          /tmp/venv/bin/python tests/test_emulator.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gatekeeper-firmware
+          path: |
+            gatekeeper/build/gatekeeper.bin
+            gatekeeper/build/bootloader/bootloader.bin
+            gatekeeper/build/partition_table/partition-table.bin
+            gatekeeper/build/flasher_args.json

@@ -22,3 +22,18 @@ sentinel/managed_components/
 sentinel/dependencies.lock
 sentinel/tests/host/sn_host
 sentinel/tests/emulator_ca.*
+
+# Sniffer
+sniffer/build*/
+sniffer/sdkconfig
+sniffer/sdkconfig.old
+sniffer/tests/host/link_host
+*.pcapng
+
+# Gatekeeper
+gatekeeper/build*/
+gatekeeper/sdkconfig
+gatekeeper/sdkconfig.old
+gatekeeper/managed_components/
+gatekeeper/dependencies.lock
+gatekeeper/tests/host/gk_host

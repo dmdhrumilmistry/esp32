@@ -1,0 +1,14 @@
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Phone browsers send long headers
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+# Signatures must not depend on good random numbers
+CONFIG_MBEDTLS_ECDSA_DETERMINISTIC=y
+
+# Someone who can touch the board can read the signing key from its flash. These stop that (irreversible, enable
+# them once you have tested your board):
+# CONFIG_SECURE_BOOT=y
+# CONFIG_SECURE_FLASH_ENC_ENABLED=y
+# CONFIG_NVS_ENCRYPTION=y

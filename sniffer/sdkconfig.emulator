@@ -1,0 +1,3 @@
+# Extra defaults for running in QEMU (tests/test_emulator.py), which has no radio.
+CONFIG_SNIFFER_EMULATOR=y
+CONFIG_ESP_TASK_WDT_EN=n

@@ -1,0 +1,23 @@
+menu "Gatekeeper"
+
+config GATEKEEPER_BUTTON
+    int "Button pin (connects to ground when pressed)"
+    range 0 39
+    default 0
+    help
+        0 is the BOOT button that nearly every board has.
+
+config GATEKEEPER_LED
+    int "LED pin that blinks while a request waits (-1: none)"
+    range -1 33
+    default 2
+
+config GATEKEEPER_HOSTNAME
+    string "Name on the network (.local)"
+    default "gatekeeper"
+
+config GATEKEEPER_EMULATOR
+    bool "Ethernet instead of Wi-Fi and a button on the serial port, for tests in QEMU. Never use this on a board"
+    default n
+
+endmenu
