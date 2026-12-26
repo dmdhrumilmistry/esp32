@@ -5,12 +5,16 @@ Build first:
         -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
 Needs `pip install -r client/requirements.txt "esptool<5"` and qemu-system-xtensa (idf_tools.py install
 qemu-xtensa). QEMU has no Wi-Fi radio and no internet, so Wi-Fi, relays, STUN and port mapping aren't covered.
+A local server stands in for the DNS service.
 """
 import base64
 import http.client
+import http.server
+import ipaddress
 import json
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +22,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "client")]
 import p2ptun_proto  # noqa: E402
@@ -27,6 +32,21 @@ BUILD = Path(__file__).resolve().parents[1] / "firmware/build-emulator"
 QEMU = shutil.which("qemu-system-xtensa")
 PASSWORD = "correct horse battery"
 JSON = {"Content-Type": "application/json"}
+DDNS_PORT = 18053  # CONFIG_P2PTUN_DDNS_URL in sdkconfig.emulator
+
+
+class FakeDynv6(http.server.BaseHTTPRequestHandler):
+    seen, status = [], 200
+
+    def do_GET(self):
+        self.seen.append({k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()})
+        self.send_response(self.status)
+        if self.status == 302:
+            self.send_header("Location", f"http://10.0.2.2:{DDNS_PORT}/elsewhere?hostname=redirected")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
 
 
 def free_port(kind):
@@ -45,10 +65,17 @@ class TestEmulator(unittest.TestCase):
         subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32", "merge_bin", "--fill-flash-size", "4MB",
                         "-o", str(flash), "@flash_args"], cwd=BUILD, check=True, capture_output=True)
         cls.web, cls.wg = free_port(socket.SOCK_STREAM), free_port(socket.SOCK_DGRAM)
+        cls.lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # raw Ethernet frames to and from the board's network
+        cls.lan.bind(("127.0.0.1", 0))
+        cls.addClassCleanup(cls.lan.close)
+        cls.lan_port = free_port(socket.SOCK_DGRAM)
         cls.command = [QEMU, "-machine", "esp32", "-display", "none", "-monitor", "none", "-serial", f"file:{cls.serial}",
                        "-drive", f"file={flash},if=mtd,format=raw",
                        "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
-                       "-nic", f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{cls.web}-:80,hostfwd=udp:127.0.0.1:{cls.wg}-:51820"]
+                       "-netdev", f"user,id=net,ipv6-net=2001:db8:a::/64,hostfwd=tcp:127.0.0.1:{cls.web}-:80,hostfwd=udp:127.0.0.1:{cls.wg}-:51820",
+                       "-netdev", f"socket,id=raw,udp=127.0.0.1:{cls.lan.getsockname()[1]},localaddr=127.0.0.1:{cls.lan_port}",
+                       "-netdev", "hubport,id=h1,hubid=0,netdev=net", "-netdev", "hubport,id=h2,hubid=0,netdev=raw",
+                       "-nic", "hubport,hubid=0,model=open_eth"]
         cls.cookie = cls.client = None
         cls.qemu = subprocess.Popen(cls.command)
         cls.addClassCleanup(cls.power_off)
@@ -181,6 +208,70 @@ class TestEmulator(unittest.TestCase):
         self.assertEqual(links[0]["cfg"]["device"]["wg_pub"], self.state()["device"]["wg_pub"])
         self.assertEqual(self.http("POST", "/api/invites/revoke", {"id": r["id"]})[0], 200)
         self.assertEqual([i["state"] for i in self.state()["invites"]], ["revoked", "pending"])
+
+    def announce_prefix(self, prefix):
+        """What a router sends after the provider changed the prefix. The old one just isn't announced any more,
+        so its lifetime runs down (here: QEMU announces 4 h, this one 5 h)."""
+        src, dst = (ipaddress.ip_address(a).packed for a in ("fe80::2", "ff02::1"))
+        icmp = struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 1800, 0, 0) + \
+            struct.pack("!BBBBIII", 3, 4, 64, 0xC0, 86400, 18000, 0) + ipaddress.ip_address(prefix).packed
+        data = src + dst + struct.pack("!II", len(icmp), 58) + icmp
+        total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+        while total >> 16:
+            total = (total & 0xFFFF) + (total >> 16)
+        icmp = icmp[:2] + struct.pack("!H", ~total & 0xFFFF) + icmp[4:]
+        self.lan.sendto(bytes.fromhex("333300000001" "525600000002" "86dd") + struct.pack("!IHBB", 6 << 28, len(icmp), 58, 255)
+                        + src + dst + icmp, ("127.0.0.1", self.lan_port))
+
+    def test_5_fixed_name(self):
+        def ddns(**body):
+            return self.http("POST", "/api/ddns", body)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", DDNS_PORT), FakeDynv6)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        seen, name, token = FakeDynv6.seen, "myhome.dynv6.net", "secret-token-123"
+
+        self.until("a public IPv6 address", lambda: self.state()["device"]["public_ep6"])
+        for body in ({}, {"host": name}, {"host": name, "token": ""}, {"host": name, "token": "x&ipv4=1.2.3.4"},
+                     {"host": "bad host.net", "token": token}, {"host": "a.net&token=y", "token": token}):
+            self.assertEqual(ddns(**body)[0], 400, body)
+        session, type(self).cookie = self.cookie, None
+        self.assertEqual(ddns(host=name, token=token)[0], 401)
+        type(self).cookie = session
+        self.assertEqual(self.state()["device"]["ddns_status"], "off")
+        self.assertEqual(seen, [])
+
+        self.assertEqual(ddns(host=name, token=token)[0], 200)
+        self.until("the first update", lambda: seen)
+        ip6 = self.state()["device"]["public_ep6"][1:].split("]")[0]
+        self.assertTrue(ip6.lower().startswith("2001:db8:a:"), ip6)
+        self.assertEqual(seen, [{"hostname": name, "token": token, "ipv4": "-", "ipv6": ip6}])
+        self.until("the name to be used", lambda: self.state()["device"]["ddns_ep"] == name + ":51820")
+        self.assertNotIn(token, json.dumps(self.state()), "the token must never leave the device again")
+        self.assertNotIn(token, self.log())
+
+        # The provider changes the prefix while the board stays connected.
+        self.announce_prefix("2001:db8:b::")
+        self.until("the new address", lambda: self.state()["device"]["public_ep6"].lower().startswith("[2001:db8:b:"))
+        self.assertEqual(self.state()["device"]["ddns_ep"], "", "the name is not handed out while it's outdated")
+        self.until("the second update", lambda: len(seen) > 1, 100)  # at most one a minute
+        self.assertTrue(seen[1]["ipv6"].lower().startswith("2001:db8:b:"), seen[1])
+        self.until("the name to be used", lambda: self.state()["device"]["ddns_ep"] == name + ":51820")
+
+        # A new name keeps the saved token. A redirect must not carry the token away.
+        FakeDynv6.status = 302
+        self.assertEqual(ddns(host="other.dynv6.net", token="")[0], 200)
+        self.until("the failure to show", lambda: "no answer" in self.state()["device"]["ddns_status"])
+        self.assertEqual([s["hostname"] for s in seen], [name, name, "other.dynv6.net"])
+        self.assertEqual((seen[2]["token"], self.state()["device"]["ddns_ep"]), (token, ""))
+        FakeDynv6.status = 401
+        self.assertEqual(ddns(host=name, token="wrong-token")[0], 200)
+        self.until("the refusal to show", lambda: "refused" in self.state()["device"]["ddns_status"])
+
+        self.assertEqual(ddns(host="")[0], 200)
+        self.assertEqual(self.state()["device"]["ddns_status"], "off")
+        self.assertEqual(ddns(host=name)[0], 400, "switching it off forgets the token")
 
     def test_5_wake_on_lan(self):
         mac = "aa:bb:cc:dd:ee:01"

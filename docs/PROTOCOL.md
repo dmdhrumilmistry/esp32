@@ -69,6 +69,10 @@ have produced it. Blocked or deleted peers are never tried, so they get no answe
   address. If both sides send one and `via` is `stun` or empty, the client dials the device's `ep6` and the
   device punches towards the client's. IPv6 has no NAT, so the browser client knows its exact endpoint here:
   its address plus `ListenPort` 51821.
+* `name` (ack, **optional**, `""` if unused): `host:port`, a DNS name that the device keeps pointed at the addresses in
+  `ep` (if `via` is `upnp` or `natpmp`) and `ep6`. Sent only while it is up to date. The browser client puts it into
+  the config instead of either, so the config outlives an address change. See
+  [design/stable-address.md](design/stable-address.md).
 
 ## Nostr event
 
@@ -176,7 +180,7 @@ Device rules, applied when a message opens with an invite's pair_key:
 ### Clients
 * Web client: on load, if the URL fragment has `#p2ptun=`, decode it, strip it from the URL, show
   "Pair with <device name>?" Create a key if none exists (passphrase prompt optional), send `pair`,
-  wait up to 25 s for `paired`/`pair-error`, then save the config and offer **Get WireGuard config**
+  wait up to 25 s for `paired`/`pair-error`, then save the config and offer **Connect**
   immediately.
 * Python client: `python3 p2ptun.py pair '<invite link or the base64url blob>'`. It creates a key if
   needed, pairs, and saves `p2ptun.json` (mode 600).

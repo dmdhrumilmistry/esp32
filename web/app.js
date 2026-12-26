@@ -56,9 +56,19 @@
     show("result", false);
     $("r-conf").value = "";
     $("r-away").onclick = null; // holds the private key
+    handOver = null;
     showQr("");
   }
 
+  const ADVICE = {
+    "new": "Import this config into the WireGuard app once, then turn it on.",
+    "replace": "The connection details changed since your last import. Delete the old tunnel in the WireGuard app, import this config and turn it on.",
+    "lan": "You're on the device's own network, so you don't need the tunnel here. Keep the one you use elsewhere.",
+    "name-pending": "Keep your tunnel. The device's address just changed and its fixed name isn't updated yet: press Connect again in a minute or two. Import the config below only if the fixed name was removed from the device.",
+    "no-ipv6": "Keep your tunnel. It needs IPv6, which this network doesn't seem to have: try another network, such as mobile data.",
+  };
+  let handOver = null; // holds the private key
+  let wasReady = false;
   function render() {
     const hasKey = !!state.pub;
     show("key-none", !hasKey); show("key-have", hasKey);
@@ -74,7 +84,15 @@
         `${c.name || "this client"} → ${c.address}\nLAN: ${c.device.routes.join(", ") || "(none)"}\nrelays: ${c.relays.join(", ")}`;
     }
     show("unlock-row", !!state.locked);
-    $("go").disabled = !(hasKey && state.config);
+    // Once set up, the page is one button; the rest moves below it.
+    const ready = !!(hasKey && state.config), setup = $("setup"), card = $("connect-card");
+    $("go").disabled = !ready;
+    show("step3", !ready);
+    if (ready !== wasReady) {
+      if (ready) setup.before(card); else setup.after(card);
+      setup.open = !ready;
+      wasReady = ready;
+    }
   }
 
   async function storeKey(priv, pass) {
@@ -171,10 +189,25 @@
     $("r-away").onclick = () => showResult(privB64, ack, myIp, !away, myIp6);
     $("r-conf").value = conf;
     showQr(conf);
+    const imported = state.imported && state.imported.pub === state.pub ? state.imported.conf : "";
+    const advice = P2P.importAdvice(imported, conf, pick);
+    show("r-same", advice === "same"); show("r-new", advice !== "same");
+    $("r-new").textContent = ADVICE[advice] || "";
+    $("r-config").open = advice === "new" || advice === "replace" || (advice === "lan" && !imported);
+    handOver = pick.lan ? null : conf; // a config for this network only must not replace the usual one
+    $("r-life").textContent = pick.named
+      ? "This config uses the device's fixed name, so it keeps working when the device's address changes."
+      : "If the device's public address changes, press Connect again and import the new config. To avoid that, set a fixed name in the device's settings.";
     show("result", true);
   }
-  $("dl").onclick = () => download("p2ptun.conf", $("r-conf").value);
-  $("copy-conf").onclick = () => copy($("r-conf").value, $("copy-conf"));
+  // Remember what this browser handed over, to tell next time whether an import is needed at all.
+  function handedOver() {
+    if (!handOver) return;
+    state.imported = { pub: state.pub, conf: P2P.configFingerprint(handOver) };
+    save(state);
+  }
+  $("dl").onclick = () => { download("p2ptun.conf", $("r-conf").value); handedOver(); };
+  $("copy-conf").onclick = () => { copy($("r-conf").value, $("copy-conf")); handedOver(); };
 
   // ---- one-scan pairing: the invite arrives in the URL #fragment (never sent to the server)
   let invite = null;
@@ -221,9 +254,11 @@
       log("asking the device to add this key (encrypted)…");
       const cfg = await P2P.pair(invite, priv, { log });
       state.config = cfg; save(state);
+      // Ask the browser not to evict the key when storage runs low.
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       invite = null;
       clearResult(); render();
-      msg("m-pair", `Paired as ${cfg.name} (${cfg.address}). Now press “Get WireGuard config” below.`, true);
+      msg("m-pair", `Paired as ${cfg.name} (${cfg.address}). Now press "Connect".`, true);
       $("go").scrollIntoView({ behavior: "smooth", block: "center" });
     } catch (e) {
       msg("m-pair", e.message);

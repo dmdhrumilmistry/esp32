@@ -184,11 +184,19 @@ td.v{word-break:normal;white-space:nowrap}
         <div class="row" style="margin-top:12px"><button>Change password</button></div>
         <div class="msg" id="m-pass"></div>
       </form>
+      <form id="f-ddns">
+        <label>Fixed name (dynv6, free): clients keep working when your home address changes</label>
+        <input name="host" maxlength="63" placeholder="myhome.dynv6.net" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <label>dynv6 token</label><input name="token" type="password" maxlength="64" autocomplete="off">
+        <div class="row" style="margin-top:12px"><button>Save name</button><span id="d-ddns" class="k" style="text-transform:none"></span></div>
+        <div class="msg" id="m-ddns"></div>
+        <p class="k" style="text-transform:none">Create a zone at dynv6.com and copy its token. Tunnel traffic never goes through dynv6, but anyone who knows the name can look up your home address. Empty name = off. Clients that already have a config need a new one, once.</p>
+      </form>
       <form id="f-ep">
-        <label>Public endpoint override (host:port, empty = automatic)</label><input name="endpoint" maxlength="71" placeholder="e.g. myhome.duckdns.org:51820">
+        <label>Public endpoint override (host:port, empty = automatic)</label><input name="endpoint" maxlength="71" placeholder="e.g. vpn.example.com:51820">
         <div class="row" style="margin-top:12px"><button>Save endpoint</button></div>
         <div class="msg" id="m-ep"></div>
-        <p class="k" style="text-transform:none">Only needed if you forward UDP manually on your router (or use DDNS). Applies immediately.</p>
+        <p class="k" style="text-transform:none">Only if you forward the UDP port over IPv4 on your router yourself. It turns off connecting over IPv6, so leave it empty otherwise. Applies immediately.</p>
       </form>
       <form id="f-lock">
         <label>Admin UI access</label>
@@ -339,6 +347,10 @@ function render() {
   $("d-reach-hint").textContent = d.reach_via === "stun"
     ? (d.public_ep6 ? "Phones on networks with IPv6 can connect over IPv6. Everywhere else: hole" : "Hole") + "-punching only: the desktop Python client works from most networks, but phones / the stock WireGuard app usually need a router mapping. Enable UPnP or NAT-PMP on your router, or forward UDP " + (d.lan_ep || "51820") + " and set the endpoint override below."
     : (d.reach_ep ? "Directly reachable: any WireGuard client (phones, Windows, macOS, Linux) can connect." : "");
+  const fd = $("f-ddns");
+  if (!dirty.has("f-ddns")) fd.host.value = d.ddns_host || "";
+  fd.token.placeholder = d.ddns_host ? "saved (leave empty to keep it)" : "";
+  $("d-ddns").textContent = d.ddns_status;
   const fe = $("f-ep").endpoint;
   if (!dirty.has("f-ep")) fe.value = d.ep_override || "";
   $("d-lan").textContent = d.lan_subnet || "—";
@@ -456,6 +468,12 @@ form("f-lock", async (v, f) => {
 });
 form("f-wc", async (v) => {
   try { await api("/api/webclient", {url: v.url.trim()}); dirty.delete("f-wc"); msg("m-wc", "Saved.", true); refresh(); } catch (e) { msg("m-wc", e.message); }
+});
+form("f-ddns", async (v, f) => {
+  try {
+    await api("/api/ddns", {host: v.host.trim().toLowerCase(), token: v.token.trim()});
+    f.token.value = ""; dirty.delete("f-ddns"); msg("m-ddns", "Saved.", true); refresh();
+  } catch (e) { msg("m-ddns", e.message); }
 });
 form("f-ep", async (v) => {
   try { await api("/api/endpoint", {endpoint: v.endpoint.trim()}); dirty.delete("f-ep"); msg("m-ep", "Saved.", true); refresh(); } catch (e) { msg("m-ep", e.message); }

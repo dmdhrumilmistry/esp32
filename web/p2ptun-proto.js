@@ -261,6 +261,7 @@
   const isIp = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split(".").every((n) => Number(n) < 256);
   const isNet = (s) => { const [ip, bits, more] = String(s).split("/"); return more === undefined && isIp(ip) && /^\d{1,2}$/.test(bits || "") && Number(bits) <= 32; };
   const isEndpoint = (s) => { const m = /^[A-Za-z0-9.-]{1,63}:(\d{1,5})$/.exec(s); return !!m && Number(m[1]) > 0 && Number(m[1]) < 65536; };
+  const isName = (s) => isEndpoint(s) && /\.[A-Za-z][A-Za-z0-9-]*:\d+$/.test(s); // a DNS name, not an address
   const isEndpoint6 = (s) => { const m = /^\[[0-9a-fA-F:]{2,45}\]:(\d{1,5})$/.exec(s); return !!m && Number(m[1]) > 0 && Number(m[1]) < 65536; };
 
   // Accepts the JSON shown by the device web UI, or the whole `p2ptun.py join '...'` command.
@@ -300,14 +301,29 @@
     ].join("\n");
   }
 
+  // Everything a WireGuard app has to import again if it changed. Without the private key, so it can be stored.
+  const configFingerprint = (conf) => conf.split("\n").filter((l) => !l.startsWith("PrivateKey")).join("\n");
+
+  // What to do with the config, given the one imported before (its fingerprint, or "" if none). A tunnel that is
+  // only unusable right now must not be replaced: the new config would be worse.
+  function importAdvice(imported, conf, pick) {
+    if (imported && imported === configFingerprint(conf)) return "same";
+    if (pick.lan) return "lan";
+    if (!imported) return "new";
+    const old = (/^Endpoint = (.*)$/m.exec(imported) || [])[1] || "";
+    if (pick.noV6 && (isEndpoint6(old) || isName(old))) return "no-ipv6";
+    if (isName(old) && !pick.named && !pick.manual) return "name-pending";
+    return "replace";
+  }
+
   const hostOf = (ep) => ep.slice(0, ep.lastIndexOf(":"));
 
   // Decide what the WireGuard app should dial. clientIp: our public IP if known (WebRTC).
   // away: use the public address even on the device's own network. clientIp6: our public IPv6, if any.
   function pickEndpoint(ack, clientIp, away, clientIp6) {
     const notes = [];
-    const ep = ack.ep || "", lan = ack.lan || "", ep6 = ack.ep6 || "";
-    if ((ep && !isEndpoint(ep)) || (lan && !isEndpoint(lan)) || (ep6 && !isEndpoint6(ep6))) throw new Error("the device sent an invalid address");
+    const ep = ack.ep || "", lan = ack.lan || "", ep6 = ack.ep6 || "", name = ack.name || "";
+    if ((ep && !isEndpoint(ep)) || (lan && !isEndpoint(lan)) || (ep6 && !isEndpoint6(ep6)) || (name && !isName(name))) throw new Error("the device sent an invalid address");
     // Same public IP as the device => same network (pub_ip is the device's STUN address, so this
     // also works when ep is a DNS name). Only then use the LAN address.
     const devPubIp = ack.pub_ip || (ep ? hostOf(ep) : "");
@@ -317,8 +333,8 @@
     // punches (handle_knock). The tunnel carries only IPv4, so routing the LAN into it can't cut off this
     // endpoint, and the config works both at home and away.
     if (!direct && ep6 && clientIp6) {
-      notes.push("This config connects over IPv6, on this network and away from it. If it doesn't connect on another network, open this page there and press the button again while WireGuard is on: that makes the device open its router's firewall for you.");
-      return { endpoint: ep6, direct, lan: false, home, v6: true, notes };
+      notes.push("This config connects over IPv6, on this network and away from it. If it doesn't connect on another network, open this page there and press Connect again: that makes the device open its router's firewall for you.");
+      return { endpoint: name || ep6, direct, lan: false, home, v6: true, named: !!name, notes };
     }
     if (home && !away) {
       notes.push("You're on the same network as the device, so this config uses its LAN address and only works here.");
@@ -329,7 +345,9 @@
       notes.push("The device has no router port mapping (UPnP/NAT-PMP off). The stock WireGuard app can only connect if NATs on both sides cooperate. If it doesn't connect, enable UPnP/NAT-PMP on the device's router or set a port forward + endpoint override in the device UI.");
     }
     if (home) notes.push("This config is for use away from here. On this network it may not connect.");
-    return { endpoint: ep, direct, lan: false, home, notes };
+    // The device keeps the name pointed at whatever is reachable now, so the config outlives an address change.
+    const named = !!name && direct;
+    return { endpoint: named ? name : ep, direct, lan: false, home, named, manual: ack.via === "manual", noV6: !direct && !!ep6 && !clientIp6, notes };
   }
 
   // ------------------------------------------------------------------ rendezvous
@@ -512,7 +530,7 @@
     aeadEncrypt, aeadDecrypt, chachaBlock, poly1305,
     schnorrPubkey, schnorrSign, nostrEvent,
     envelopeKey, envelopeSeal, envelopeOpen,
-    parseDeviceConfig, wgConfig, pickEndpoint,
+    parseDeviceConfig, wgConfig, configFingerprint, importAdvice, pickEndpoint,
     parseAck, rendezvous, candidateIp, publicIpsWebRTC,
     parseInvite, pairKey, pair,
     lockKey, unlockKey,

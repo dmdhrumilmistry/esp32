@@ -6,6 +6,7 @@
 #include "esp_err.h"
 #include "sdkconfig.h"
 #include "p2p_acl.h"
+#include "p2p_ddns_core.h"
 
 #define P2P_MAX_PEERS CONFIG_WIREGUARD_MAX_PEERS
 #define P2P_NAME_LEN 24
@@ -27,6 +28,12 @@ typedef struct {
     char acl[P2P_ACL_TEXT_LEN]; // access rules (see p2p_acl.h); "" = full access
 } p2p_peer_t;
 
+// Saved as one blob, so that a power cut can't pair a new name with an old token.
+typedef struct {
+    char host[P2P_DDNS_HOST_LEN]; // "" = off
+    char token[P2P_DDNS_TOKEN_LEN];
+} p2p_ddns_cfg_t;
+
 typedef struct {
     char ssid[33];
     char wifi_pass[65];
@@ -36,6 +43,7 @@ typedef struct {
     uint8_t wg_priv[32];
     char relays[256];
     char ep_override[72];
+    p2p_ddns_cfg_t ddns;
     char web_client[128];   // browser client URL for invite links
     bool ui_tunnel_only;    // admin UI reachable only from inside the tunnel
     p2p_wol_t wol[P2P_MAX_WOL]; // Wake-on-LAN targets (name[0] == 0: empty)   // "host:port" advertised instead of auto-detected endpoint ("" = auto)
@@ -51,6 +59,7 @@ esp_err_t p2p_config_save_wifi(const char *ssid, const char *pass);
 esp_err_t p2p_config_save_admin(const uint8_t salt[16], const uint8_t hash[32]);
 esp_err_t p2p_config_save_relays(const char *relays);
 esp_err_t p2p_config_save_ep_override(const char *ep);
+esp_err_t p2p_config_save_ddns(const p2p_ddns_cfg_t *ddns);
 esp_err_t p2p_config_save_web_client(const char *url);
 esp_err_t p2p_config_save_ui_tunnel_only(bool on);
 esp_err_t p2p_config_save_wol(void);       // caller holds the lock

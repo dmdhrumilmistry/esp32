@@ -180,6 +180,33 @@ static bool stun_once(const char *server)
     return false;
 }
 
+// Sends one packet from the WireGuard port over IPv6; the answer is dropped. Many routers let IPv6 packets in from
+// anyone while the port is in use (RFC 6092), so phones can connect there without a knock.
+static void keep_ip6_open(const char *server)
+{
+    char host[64], ep6[P2P_EP6_LEN];
+    const char *colon = strchr(server, ':');
+    if (!colon || (size_t)(colon - server) >= sizeof(host) || !p2p_tunnel_public_endpoint6(ep6, sizeof(ep6))) {
+        return;
+    }
+    memcpy(host, server, colon - server);
+    host[colon - server] = '\0';
+    struct addrinfo hints = {.ai_family = AF_INET6, .ai_socktype = SOCK_DGRAM};
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) {
+        return;
+    }
+    stun_send_t s = {.port = (u16_t)atoi(colon + 1)};
+    struct in6_addr *in6 = &((struct sockaddr_in6 *)res->ai_addr)->sin6_addr;
+    inet6_addr_to_ip6addr(ip_2_ip6(&s.ip), in6);
+    IP_SET_TYPE(&s.ip, IPADDR_TYPE_V6);
+    freeaddrinfo(res);
+    uint8_t txid[12]; // not s_stun_txid: this answer must not be taken for the IPv4 one
+    p2p_random(txid, sizeof(txid));
+    p2p_stun_build_request(txid, s.pkt);
+    esp_netif_tcpip_exec(do_stun_send, &s);
+}
+
 static void stun_task(void *arg)
 {
     char servers[] = CONFIG_P2PTUN_STUN_SERVERS;
@@ -197,6 +224,7 @@ static void stun_task(void *arg)
         } else {
             ESP_LOGW(TAG, "STUN failed (UDP blocked?)");
         }
+        keep_ip6_open(servers);
         // Re-apply peers so access rules track the current LAN subnet (DHCP changes).
         p2p_tunnel_sync_peers();
         // Refreshing every 20 s also keeps the NAT mapping of the WireGuard port alive.
@@ -227,17 +255,22 @@ int lwip_hook_ip6_input(struct pbuf *p, struct netif *inp)
 
 typedef struct {
     bool found;
+    uint32_t life;
     ip6_addr_t ip;
 } ip6_ctx_t;
 
+// When the provider changes the prefix, the old address stays "preferred" until its lifetime runs out. Only the
+// new one is still being announced, so its remaining lifetime is longer.
 static esp_err_t do_find_ip6(void *arg)
 {
     ip6_ctx_t *c = arg;
     esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     struct netif *n = sta ? esp_netif_get_netif_impl(sta) : NULL;
-    for (int i = 0; n && i < LWIP_IPV6_NUM_ADDRESSES && !c->found; i++) {
+    for (int i = 0; n && i < LWIP_IPV6_NUM_ADDRESSES; i++) {
         if (ip6_addr_ispreferred(netif_ip6_addr_state(n, i)) &&
-            p2p_ip6_is_global((const uint8_t *)netif_ip6_addr(n, i)->addr)) {
+            p2p_ip6_is_global((const uint8_t *)netif_ip6_addr(n, i)->addr) &&
+            (!c->found || netif_ip6_addr_pref_life(n, i) > c->life)) {
+            c->life = netif_ip6_addr_pref_life(n, i);
             c->ip = *netif_ip6_addr(n, i);
             c->found = true;
         }

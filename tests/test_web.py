@@ -169,6 +169,54 @@ class TestWebConfig(unittest.TestCase):
         for bad in ("[2001:db8::50]:51820\nPostUp = x", "2001:db8::50:51820", "[2001:db8::50]:0", "[2001:db8::50]", "[evil.example]:1"):
             self.assertIn("error", js(cmd="pick", ack=dict(ack, ep6=bad), client_ip=None, client_ip6="2001:db8:1::9"), bad)
 
+    def test_fixed_name(self):
+        name, ip6 = "myhome.dynv6.net:51820", "2001:db8:1::9"
+        ack = {"ep": "198.51.100.20:51820", "via": "stun", "lan": "192.168.1.50:51820", "ep6": "[2001:db8::50]:51820", "name": name}
+        r = js(cmd="pick", ack=ack, client_ip="203.0.113.9", client_ip6=ip6)
+        self.assertEqual((r["endpoint"], r["v6"], r["named"], r["direct"]), (name, True, True, False))  # not direct: keeps ListenPort
+        r = js(cmd="pick", ack=dict(ack, via="upnp"), client_ip="203.0.113.9")
+        self.assertEqual((r["endpoint"], r["named"], r["direct"]), (name, True, True))
+        # The name leads to an IPv6 address only: useless for a client without IPv6. At home, the LAN address stays.
+        self.assertEqual(js(cmd="pick", ack=ack, client_ip="203.0.113.9")["endpoint"], ack["ep"])
+        self.assertEqual(js(cmd="pick", ack=dict(ack, via="upnp"), client_ip="198.51.100.20")["endpoint"], ack["lan"])
+        # Without a name (or with older firmware): the address
+        for a in (dict(ack, name=""), {k: v for k, v in ack.items() if k != "name"}):
+            r = js(cmd="pick", ack=a, client_ip=None, client_ip6=ip6)
+            self.assertEqual((r["endpoint"], r["named"]), (ack["ep6"], False))
+        for bad in (name + "\nPostUp = x", "myhome.dynv6.net", "myhome:51820", "1.2.3.4:51820", "a b.net:1", "x.net:0", "x.net:70000"):
+            self.assertIn("error", js(cmd="pick", ack=dict(ack, name=bad), client_ip=None, client_ip6=ip6), bad)
+
+    def test_stored_fingerprint(self):
+        cfg = js(cmd="parse_config", text=json.dumps(DEVICE_BLOB))
+        def fp(priv, endpoint):
+            return js(cmd="fingerprint", conf=js(cmd="wgconfig", priv=priv, cfg=cfg, endpoint=endpoint, listen_port=51821)["conf"])["fp"]
+        self.assertNotIn("SECRET", fp("SECRET=", "x.dynv6.net:1"))
+        self.assertEqual(fp("A=", "x.dynv6.net:1"), fp("B=", "x.dynv6.net:1"))
+        self.assertNotEqual(fp("A=", "x.dynv6.net:1"), fp("A=", "[2001:db8::1]:1"))
+
+    def test_import_advice(self):
+        cfg = js(cmd="parse_config", text=json.dumps(DEVICE_BLOB))
+        v6 = {"ep": "198.51.100.20:51820", "via": "stun", "lan": "192.168.1.50:51820", "ep6": "[2001:db8::50]:51820"}
+        moved, named = dict(v6, ep6="[2001:db8:b::50]:51820"), dict(v6, name="myhome.dynv6.net:51820")
+        upnp = dict(v6, via="upnp")
+
+        def ask(ack, imported=None, client_ip="203.0.113.9", client_ip6="2001:db8:1::9"):
+            return js(cmd="advice", cfg=cfg, ack=ack, client_ip=client_ip, client_ip6=client_ip6, imported=imported)
+        def after(before, now, **kw):
+            return ask(now, ask(before)["fp"], **kw)["advice"]
+        self.assertEqual(ask(v6)["advice"], "new")
+        self.assertEqual(after(v6, v6), "same")
+        self.assertEqual(after(v6, moved), "replace")
+        self.assertEqual(after(v6, named), "replace")                            # the one import that brings the name
+        self.assertEqual(after(named, dict(moved, name=named["name"])), "same")  # the address changed: nothing to do
+        # A good tunnel that can't be used right now is kept.
+        self.assertEqual(after(named, moved), "name-pending")
+        self.assertEqual(after(v6, v6, client_ip6=None), "no-ipv6")
+        self.assertEqual(after(named, named, client_ip6=None), "no-ipv6")
+        self.assertEqual(after(upnp, upnp, client_ip="198.51.100.20"), "lan")
+        self.assertEqual(ask(upnp, client_ip="198.51.100.20")["advice"], "lan")
+        self.assertEqual(after(named, dict(v6, via="manual", ep="vpn.example.com:51820")), "replace")
+
     def test_webrtc_candidates(self):
         def ip(addr, typ):
             return js(cmd="candidate", line=f"candidate:1 1 udp 2113937151 {addr} 54321 typ {typ} raddr 0.0.0.0 rport 0")["ip"]

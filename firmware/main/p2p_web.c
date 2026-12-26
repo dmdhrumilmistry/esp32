@@ -18,6 +18,7 @@
 #include "p2p_config.h"
 #include "p2p_acl.h"
 #include "p2p_crypto.h"
+#include "p2p_ddns.h"
 #include "p2p_events.h"
 #include "p2p_invites.h"
 #include "p2p_wol.h"
@@ -367,6 +368,12 @@ static esp_err_t h_state(httpd_req_t *req)
     p2p_portmap_status(buf, sizeof(buf));
     cJSON_AddStringToObject(dev, "reach_status", buf);
     cJSON_AddStringToObject(dev, "ep_override", p2p_config()->ep_override);
+    p2p_config_lock();
+    cJSON_AddStringToObject(dev, "ddns_host", p2p_config()->ddns.host);
+    p2p_config_unlock();
+    p2p_ddns_status(buf, sizeof(buf));
+    cJSON_AddStringToObject(dev, "ddns_status", buf);
+    cJSON_AddStringToObject(dev, "ddns_ep", p2p_ddns_endpoint(buf, sizeof(buf)) ? buf : "");
     cJSON_AddStringToObject(dev, "relays_saved", p2p_config()->relays);
     if (p2p_signal_relays_json(buf, sizeof(buf))) {
         cJSON_AddItemToObject(dev, "relays", cJSON_Parse(buf));
@@ -846,6 +853,43 @@ static esp_err_t h_endpoint(httpd_req_t *req)
     return r;
 }
 
+// {"host": "myhome.dynv6.net", "token": "..."}. Empty host: off, and the token is forgotten. Empty token: keep the
+// saved one. The token is never sent back.
+static esp_err_t h_ddns(httpd_req_t *req)
+{
+    REQUIRE_AUTH(req);
+    cJSON *j = read_json(req);
+    const char *host = j ? jstr(j, "host") : NULL, *token = j ? jstr(j, "token") : NULL, *err = NULL;
+    p2p_ddns_cfg_t c = {0};
+    if (!host) {
+        err = "expected {\"host\":..., \"token\":...}";
+    } else if (*host) {
+        if (!p2p_ddns_valid_host(host)) {
+            err = "the name must look like myhome.dynv6.net (lower case)";
+        } else if (token && *token) {
+            if (p2p_ddns_valid_token(token)) strlcpy(c.token, token, sizeof(c.token));
+            else err = "that is not a dynv6 token (8-64 letters, digits, - and _)";
+        } else {
+            p2p_config_lock();
+            strlcpy(c.token, p2p_config()->ddns.token, sizeof(c.token));
+            p2p_config_unlock();
+            if (!c.token[0]) err = "enter the token from your dynv6 account";
+        }
+        if (!err) strlcpy(c.host, host, sizeof(c.host));
+    }
+    cJSON_Delete(j);
+    esp_err_t e = ESP_OK, r;
+    if (!err && (e = p2p_config_save_ddns(&c)) == ESP_OK) {
+        p2p_event(c.host[0] ? "DNS name set to %s" : "DNS name removed%s", c.host);
+        e = p2p_ddns_apply();
+    }
+    if (err) r = send_error(req, "400 Bad Request", err);
+    else if (e != ESP_OK) r = send_error(req, "500 Internal Server Error", "saving or starting failed");
+    else r = send_ok(req);
+    memset(&c, 0, sizeof(c));
+    return r;
+}
+
 static esp_err_t h_reboot(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
@@ -1045,6 +1089,7 @@ esp_err_t p2p_web_start(bool setup_mode)
         {"/api/peers/config", HTTP_POST, h_peer_config},
         {"/api/relays", HTTP_POST, h_relays},
         {"/api/endpoint", HTTP_POST, h_endpoint},
+        {"/api/ddns", HTTP_POST, h_ddns},
         {"/api/peers/update", HTTP_POST, h_peer_update},
         {"/api/invites", HTTP_POST, h_invite_create},
         {"/api/invites/revoke", HTTP_POST, h_invite_revoke},

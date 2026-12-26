@@ -36,6 +36,12 @@ async function run(req) {
     case "wgconfig": return { conf: P2P.wgConfig(req.priv, req.cfg, req.endpoint, req.listen_port, req.lan) };
     case "pick":
       try { return P2P.pickEndpoint(req.ack, req.client_ip, req.away, req.client_ip6); } catch (e) { return { error: e.message }; }
+    case "advice": {
+      const pick = P2P.pickEndpoint(req.ack, req.client_ip, req.away, req.client_ip6);
+      const conf = P2P.wgConfig("K=", req.cfg, pick.endpoint, pick.direct ? null : 51821, pick.lan);
+      return { advice: P2P.importAdvice(req.imported || "", conf, pick), fp: P2P.configFingerprint(conf) };
+    }
+    case "fingerprint": return { fp: P2P.configFingerprint(req.conf) };
     case "candidate": return { ip: P2P.candidateIp(req.line) };
     case "lock": {
       const locked = await P2P.lockKey(P2P.unb64(req.priv), req.pass);
