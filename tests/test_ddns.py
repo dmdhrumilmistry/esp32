@@ -1,4 +1,5 @@
 """Tests for the fixed-name logic (firmware/main/p2p_ddns_core.c), built for the host as tests/host/p2p_host."""
+import html
 import re
 import subprocess
 import unittest
@@ -102,6 +103,14 @@ class TestSettings(unittest.TestCase):
         q = parse_qs(urlsplit(self.request(all_["deSEC (dedyn.io)"][0], "", A)).query, keep_blank_values=True)
         self.assertEqual((q["myipv4"], q["myipv6"]), ([""], [A]))  # the same
         self.assertEqual(parse_qs(urlsplit(self.request(all_["DuckDNS"][0], "", A)).query)["domains"], ["myhome"])
+
+    def test_urls_in_the_guide(self):
+        guide = (HOST.parents[2] / "web/docs/index.html").read_text(encoding="utf-8")
+        urls = [html.unescape(u).replace("SERVER", "dns.example") for u in re.findall(r'<code class="url">([^<]+)</code>', guide)]
+        self.assertGreater(len(urls), 3)
+        for url in urls:
+            self.assertEqual(self.check(url=url, user="" if "{token}" in url else "me"), "ok", url)
+            self.assertIn(A, self.request(url, "", A), url)
 
     def test_replies(self):
         for want, cases in {

@@ -106,9 +106,11 @@ Known limits, by design (keeping it simple):
   and IoT, but not for bulk transfer.
 * The admin UI is plain HTTP. Reach it over the tunnel (`http://10.77.0.1/`, encrypted by
   WireGuard) or from a trusted LAN.
-* IPv4 only.
+* Only IPv4 addresses on the LAN can be reached. The tunnel itself can run over IPv6.
 
 ## Quick start
+
+**Step by step, with requirements, updates, resets and troubleshooting: [the guide](https://dmdhrumilmistry.github.io/esp32/docs/).**
 
 ### 1. Flash the ESP32
 
@@ -168,6 +170,7 @@ router or its password changed:
 1. Press BOOT three times within 3 seconds. The device restarts and opens the Wi-Fi `p2ptun-setup-xxxx`.
 2. Join it with the **recovery code** and open `http://192.168.4.1/`. The code is the setup password from above. It
    stays the same, *Settings → Show recovery code* shows it, and so does the serial monitor. Write it down.
+   [Where to find it](https://dmdhrumilmistry.github.io/esp32/docs/#code), also without a login.
 3. Enter the new network. No login is needed, and nothing else changes. If the device can't join within a minute, it
    opens this page again.
 
@@ -175,9 +178,9 @@ A device installed before this feature existed gets its recovery code when it is
 
 ### 3. Connect a phone or any computer (one scan)
 
-The browser client must be hosted somewhere. Enable GitHub Pages for this repo (*Settings → Pages →
-Source: GitHub Actions*; the `web-client` workflow publishes `web/`), or host `web/` anywhere and set
-its URL in the device UI under *Settings → Browser client URL*.
+Invite links open the browser client at <https://dmdhrumilmistry.github.io/esp32/>. To host your own, fork this repo and
+enable GitHub Pages (*Settings → Pages → Source: GitHub Actions*; the `web-client` workflow publishes `web/`), or host
+`web/` anywhere. Then set its URL in the device UI under *Settings → Browser client URL*.
 
 1. In the **device** web UI: **Invite a device** → name it (optionally restrict access / set an
    expiry) → **Create invite**. A QR code appears.
@@ -195,7 +198,9 @@ tap **Connect**: the device then opens its router's firewall for you. The page s
    [DuckDNS](https://www.duckdns.org), [Dynu](https://www.dynu.com) or [No-IP](https://www.noip.com). If your provider
    uses carrier-grade NAT, it must support IPv6 (AAAA records).
 2. In the device UI under *Settings → Fixed name*, choose the service and enter the name and its password or token.
-   The status changes to "up to date".
+   The status changes to "up to date". The guide has the steps for
+   [DuckDNS](https://dmdhrumilmistry.github.io/esp32/docs/#duckdns) and for
+   [any DynDNS2 service](https://dmdhrumilmistry.github.io/esp32/docs/#dyndns2).
 3. Clients that already have a config: tap **Connect** once more and import the new one. From then on, after an
    address change, turn WireGuard off and on. The apps look the name up only when the tunnel starts.
 
@@ -251,6 +256,7 @@ firmware/                      ESP-IDF project
 installer/                     Rust installer for Windows, macOS and Linux
 client/p2ptun.py               desktop CLI client (genkey / join / up / resolve)
 web/                           browser client for any OS: index.html, app.js, p2ptun-proto.js (no deps)
+web/docs/                      user guide, published next to the client on GitHub Pages
 docs/PROTOCOL.md               wire protocol and design
 docs/design/                   design notes for larger changes
 tests/                         C / Python / JS interop, libsecp256k1, UPnP fixtures, end-to-end rendezvous
