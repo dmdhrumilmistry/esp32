@@ -197,7 +197,9 @@ tap **Connect**: the device then opens its router's firewall for you. The page s
    [DuckDNS](https://www.duckdns.org), [Dynu](https://www.dynu.com) or [No-IP](https://www.noip.com). If your provider
    uses carrier-grade NAT, it must support IPv6 (AAAA records).
 2. In the device UI under *Settings → Fixed name*, choose the service and enter the name and its password or token.
-   The status changes to "up to date".
+   The status changes to "up to date". The guide has the steps for
+   [DuckDNS](https://dmdhrumilmistry.github.io/esp32/docs/#duckdns) and for
+   [any DynDNS2 service](https://dmdhrumilmistry.github.io/esp32/docs/#dyndns2).
 3. Clients that already have a config: tap **Connect** once more and import the new one. From then on, after an
    address change, turn WireGuard off and on. The apps look the name up only when the tunnel starts.
 

@@ -204,14 +204,72 @@ python3 p2ptun.py resolve --away -o p2ptun.conf # Windows, macOS: a file for the
   <li>Create an account at a dynamic DNS service and choose a name. <a href="https://desec.io">deSEC</a>, <a href="https://dynv6.com">dynv6</a>, <a href="https://www.duckdns.org">DuckDNS</a>, <a href="https://www.dynu.com">Dynu</a> and <a href="https://www.noip.com">No-IP</a> are prepared in the settings. If you connect over IPv6, the service must support IPv6 (AAAA records).</li>
   <li>In the board's settings, under <b class="ui">Fixed name</b>, choose the service. Enter the name and the password or token, and press <b class="ui">Save name</b>.</li>
   <li>Wait until the status says "up to date".</li>
-  <li>On phones and computers that are already set up, press <b class="ui">Connect</b> on the client page and import the new config, one last time.</li>
+  <li id="name-import">On phones and computers that are already set up, press <b class="ui">Connect</b> on the client page and import the new config, one last time.</li>
 </ol>
-<details><summary>Another service</summary>
-  <p>Choose <b class="ui">Another service</b> and enter its update URL. Most services use the DynDNS2 protocol:</p>
-  <pre><code>https://&lt;server&gt;/nic/update?hostname={host}&amp;myip={ips}</code></pre>
-  <p>The board fills in <code>{host}</code>, <code>{label}</code> (the first part of the name), <code>{token}</code>, <code>{ipv4}</code>, <code>{ipv6}</code> and <code>{ips}</code> (both addresses).</p>
-</details>
+<p>Two examples follow: <a href="#duckdns">DuckDNS</a>, which is free, and <a href="#dyndns2">any service with DynDNS2</a>.</p>
 <p>Anyone who knows the name can look up your home address. That alone doesn't let them in.</p>
+
+<h3 id="duckdns">DuckDNS, step by step</h3>
+<ol>
+  <li>Open <a href="https://www.duckdns.org">duckdns.org</a> and sign in with one of the accounts it offers.</li>
+  <li>Under <b>domains</b>, enter a name of your choice, such as <code>myhome</code>, and add it. Your full name is then <code>myhome.duckdns.org</code>.</li>
+  <li>Copy the <b>token</b> from the top of that page. Keep it private: it can change all your DuckDNS names.</li>
+  <li>In the board's settings, under <b class="ui">Fixed name</b>, choose <b class="ui">DuckDNS</b>.</li>
+  <li>Enter the full name, <code>myhome.duckdns.org</code>, and the token. Press <b class="ui">Save name</b>.</li>
+  <li>After a few seconds, the status says "up to date" with your address. Now <a href="#name-import">import the new config on your phones and computers</a>, one last time.</li>
+</ol>
+<p>You don't have to enter your address at DuckDNS. The board does that, and repeats it when the address changes.</p>
+<details><summary>The status says "not used yet: the name also has an IPv4 address"</summary>
+  <p>The board can be reached only over IPv6, but DuckDNS still has an IPv4 address for the name. Clear it once:</p>
+  <ol>
+    <li>Open this address in a private browser window, with your name (without <code>.duckdns.org</code>) and token. It answers <code>OK</code>.
+      <pre><code>https://www.duckdns.org/update?domains=myhome&amp;token=YOUR-TOKEN&amp;clear=true</code></pre></li>
+    <li>This also clears the IPv6 address, so press <b class="ui">Save name</b> on the board again. You can leave the token field empty.</li>
+    <li>Wait a few minutes. The status changes to "up to date".</li>
+  </ol>
+</details>
+<details><summary>The status says "refused by the DNS service (KO)"</summary>
+  <p>The name or token is wrong, or the name belongs to another DuckDNS account. Copy the token again, without spaces.</p>
+</details>
+
+<h3 id="dyndns2">Any service with DynDNS2, step by step</h3>
+<p>DynDNS2 is the update protocol that most dynamic DNS services and routers share. Look in the service's help for "DynDNS2", "update API" or "router setup".</p>
+<ol>
+  <li>Create an account and a name at the service.</li>
+  <li>Note the <b>user name</b> and <b>password for updates</b>. Many services have a separate password or key for this. Prefer it to your account password.</li>
+  <li>Find the <b>update URL</b> in the service's help, and replace the values in it with placeholders as in the table below.</li>
+  <li>In the board's settings, under <b class="ui">Fixed name</b>, choose <b class="ui">Another service</b>. For No-IP and Dynu, choose their own entry instead: the URL is already filled in.</li>
+  <li>Enter the full name, the user name, the password and the update URL. Press <b class="ui">Save name</b>.</li>
+  <li>When the status says "up to date", <a href="#name-import">import the new config on your phones and computers</a>, one last time.</li>
+</ol>
+<div class="scroll"><table>
+  <tr><th>Service</th><th>Update URL</th></tr>
+  <tr><td>Typical DynDNS2</td><td><code class="url">https://SERVER/nic/update?hostname={host}&amp;myip={ips}</code></td></tr>
+  <tr><td>Dyn (dyn.com)</td><td><code class="url">https://members.dyndns.org/v3/update?hostname={host}&amp;myip={ips}</code></td></tr>
+  <tr><td>One field for each address</td><td><code class="url">https://SERVER/nic/update?hostname={host}&amp;myip={ipv4}&amp;myipv6={ipv6}</code></td></tr>
+  <tr><td>Token in the URL, no user name</td><td><code class="url">https://SERVER/update?host={host}&amp;token={token}&amp;ip={ips}</code></td></tr>
+</table></div>
+<div class="scroll"><table>
+  <tr><th>Placeholder</th><th>The board fills in</th></tr>
+  <tr><td><code>{host}</code></td><td>the full name, <code>myhome.example.org</code></td></tr>
+  <tr><td><code>{label}</code></td><td>its first part, <code>myhome</code></td></tr>
+  <tr><td><code>{ips}</code></td><td>every address that works from outside: IPv4, IPv6, or both with a comma</td></tr>
+  <tr><td><code>{ipv4}</code>, <code>{ipv6}</code></td><td>only that address. If there is none, the whole field is left out.</td></tr>
+  <tr><td><code>{ipv4|no}</code></td><td>the same, but sends <code>no</code> if there is none. Use the word that the service's help names for "don't change".</td></tr>
+  <tr><td><code>{token}</code></td><td>the password or token. Not needed with a user name: both are then sent in the DynDNS2 way.</td></tr>
+</table></div>
+<ul>
+  <li>The URL must start with <code>https://</code>. Write no user name or password into it.</li>
+  <li>If your home is reachable only over IPv6, the service must support IPv6. Some services then enter your shared IPv4 address by themselves, and the board shows "not used yet: the name also has an IPv4 address". Remove that address at the service, and use <code>{ipv4|no}</code> or a similar word if it returns.</li>
+</ul>
+<div class="scroll"><table>
+  <tr><th>Refused with</th><th>Meaning</th></tr>
+  <tr><td><code>badauth</code>, <code>HTTP 401</code></td><td>wrong user name or password</td></tr>
+  <tr><td><code>nohost</code>, <code>notfqdn</code></td><td>the name doesn't exist in this account, or isn't complete</td></tr>
+  <tr><td><code>!donator</code></td><td>the service wants payment for this</td></tr>
+  <tr><td><code>abuse</code></td><td>the service has blocked the name. Contact its support.</td></tr>
+  <tr><td><code>HTTP 404</code></td><td>the update URL is wrong</td></tr>
+</table></div>
 </section>
 
 <section id="access">
@@ -320,7 +378,7 @@ python -m serial.tools.miniterm COM5 115200     # Linux: /dev/ttyUSB0 or /dev/tt
   <tr><td>refused by the DNS service</td><td>The name, user name or token is wrong. Correct it and save again.</td></tr>
   <tr><td>no answer from the DNS service</td><td>The board tries again by itself. If it stays, check the update URL.</td></tr>
   <tr><td>waiting for an address that clients can reach</td><td>There is no open port and no public IPv6 address. See <a href="#requirements">What you need</a>.</td></tr>
-  <tr><td>not used yet: the name also has an IPv4 address</td><td>Delete the A record at the DNS service. Phones would otherwise try IPv4, which doesn't work in your home.</td></tr>
+  <tr><td>not used yet: the name also has an IPv4 address</td><td>Delete the A record at the DNS service (<a href="#duckdns">steps for DuckDNS</a>). Phones would otherwise try IPv4, which doesn't work in your home.</td></tr>
 </table></div>
 <p>Still stuck? <a href="https://github.com/dmdhrumilmistry/esp32/issues">Open an issue</a>. Say what <b class="ui">Reachability</b> shows, but leave out passwords, codes, <code>p2ptun.conf</code> and your public addresses.</p>
 </section>
