@@ -1,8 +1,12 @@
 name: ci
 
+# Once per pull request, and once on main after a merge. A push to another branch doesn't start it: with a pull
+# request open, everything would run twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
