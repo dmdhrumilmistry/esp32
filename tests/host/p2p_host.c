@@ -17,8 +17,10 @@
 //   p2p_host private <a.b.c.d>
 //   p2p_host acl-parse <rules>                                   -> "all" | "<n> rules" (rc 4 + reason)
 //   p2p_host acl-check <rules> <lan a.b.c.d/nn | -> <dev a.b.c.d> <pkt_hex>  -> allow | deny
-//   p2p_host ddns-host <name> | ddns-token <token>                -> ok (rc 1: invalid)
-//   p2p_host ddns-query <name> <token> <ip4> <ip6>
+//   p2p_host ddns-check <host> <user> <secret> <url>
+//   p2p_host ddns-request <host> <user> <secret> <url> <ip4> <ip6>
+//   p2p_host ddns-result <http status> <reply>                  -> ok | no-answer | later | refused
+//   p2p_host button < level changes
 //   p2p_host ddns-run <rnd> <time>,<ip4|->,<ip6|->,<http status>...  -> per step: send|- current|stale <next try>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,7 @@
 #include "p2p_portmap_proto.h"
 #include "p2p_acl.h"
 #include "p2p_guess.h"
+#include "p2p_button.h"
 #include "p2p_ddns_core.h"
 #include "p2p_ip6.h"
 #include "p2p_wol.h"
@@ -58,6 +61,16 @@ static void b64key(const char *s, uint8_t out[32])
         fprintf(stderr, "bad key: %s\n", s);
         exit(2);
     }
+}
+
+static p2p_ddns_cfg_t ddns_cfg(char **argv)
+{
+    p2p_ddns_cfg_t c = {0};
+    snprintf(c.host, sizeof(c.host), "%s", argv[2]);
+    snprintf(c.user, sizeof(c.user), "%s", argv[3]);
+    snprintf(c.secret, sizeof(c.secret), "%s", argv[4]);
+    snprintf(c.url, sizeof(c.url), "%s", argv[5]);
+    return c;
 }
 
 static char *slurp(const char *path, size_t *len)
@@ -277,19 +290,36 @@ int main(int argc, char **argv)
         hexarg(argv[2], pkt, n);
         puts(p2p_ip6_allowed(pkt, n, 51820) ? "allow" : "drop");
         free(pkt);
-    } else if (!strcmp(cmd, "ddns-host") && argc == 3) {
-        if (!p2p_ddns_valid_host(argv[2])) return 1;
-        puts("ok");
-    } else if (!strcmp(cmd, "ddns-token") && argc == 3) {
-        if (!p2p_ddns_valid_token(argv[2])) return 1;
-        puts("ok");
-    } else if (!strcmp(cmd, "ddns-query") && argc == 6) {
+    } else if (!strcmp(cmd, "ddns-check") && argc == 6) { // -> ok, or the reason (rc 1)
+        p2p_ddns_cfg_t cfg = ddns_cfg(argv);
+        const char *err = p2p_ddns_check(&cfg, false);
+        puts(err ? err : "ok");
+        return err != NULL;
+    } else if (!strcmp(cmd, "ddns-request") && argc == 8) {
+        p2p_ddns_cfg_t cfg = ddns_cfg(argv);
         p2p_ddns_addr_t a = {0};
-        char q[P2P_DDNS_QUERY_LEN];
-        snprintf(a.ip4, sizeof(a.ip4), "%s", argv[4]);
-        snprintf(a.ip6, sizeof(a.ip6), "%s", argv[5]);
-        if (!p2p_ddns_query(q, sizeof(q), argv[2], argv[3], &a)) return 1;
-        puts(q);
+        char *out = malloc(P2P_DDNS_REQUEST_LEN); // heap: ASan catches writes past the end
+        snprintf(a.ip4, sizeof(a.ip4), "%s", argv[6]);
+        snprintf(a.ip6, sizeof(a.ip6), "%s", argv[7]);
+        bool ok = p2p_ddns_request(out, P2P_DDNS_REQUEST_LEN, &cfg, &a);
+        if (ok) puts(out);
+        free(out);
+        return !ok;
+    } else if (!strcmp(cmd, "ddns-result") && argc == 4) {
+        static const char *const names[] = {"ok", "no-answer", "later", "refused"};
+        puts(names[p2p_ddns_result(atoi(argv[2]), argv[3])]);
+    } else if (!strcmp(cmd, "button")) { // stdin: "<ms> <0|1>" level changes; prints "<ms> <event>", sampled every 20 ms
+        static const char *const names[] = {"", "wifi", "reset-soon", "reset"};
+        p2p_button_t btn = {0};
+        long at, now = 0;
+        int level = 0, next;
+        while (scanf("%ld %d", &at, &next) == 2) {
+            for (; now < at; now += 20) {
+                p2p_button_event_t e = p2p_button_sample(&btn, level, now);
+                if (e) printf("%ld %s\n", now, names[e]);
+            }
+            level = next;
+        }
     } else if (!strcmp(cmd, "ddns-run") && argc > 3) { // steps: <time>,<ip4>,<ip6>,<http status if asked>
         p2p_ddns_sched_t s = {0};
         for (int i = 3; i < argc; i++) {
@@ -301,7 +331,7 @@ int main(int argc, char **argv)
             if (strcmp(ip4, "-")) snprintf(a.ip4, sizeof(a.ip4), "%s", ip4);
             if (strcmp(ip6, "-")) snprintf(a.ip6, sizeof(a.ip6), "%s", ip6);
             bool due = p2p_ddns_due(&s, t, &a);
-            if (due) p2p_ddns_done(&s, t, &a, p2p_ddns_result(status), (uint32_t)strtoul(argv[2], NULL, 10));
+            if (due) p2p_ddns_done(&s, t, &a, p2p_ddns_result(status, ""), (uint32_t)strtoul(argv[2], NULL, 10));
             printf("%s %s %ld\n", due ? "send" : "-", p2p_ddns_current(&s, &a) ? "current" : "stale", (long)s.next_s);
         }
     } else if (!strcmp(cmd, "private") && argc == 3) {

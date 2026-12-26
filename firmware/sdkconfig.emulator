@@ -2,5 +2,3 @@
 CONFIG_P2PTUN_EMULATOR=y
 CONFIG_ETH_USE_OPENETH=y
 CONFIG_ESP_TASK_WDT_EN=n
-# The stand-in for dynv6 in the test
-CONFIG_P2PTUN_DDNS_URL="http://10.0.2.2:18053/api/update"

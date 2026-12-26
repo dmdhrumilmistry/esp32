@@ -28,22 +28,28 @@ typedef struct {
     char acl[P2P_ACL_TEXT_LEN]; // access rules (see p2p_acl.h); "" = full access
 } p2p_peer_t;
 
-// Saved as one blob, so that a power cut can't pair a new name with an old token.
+// Wi-Fi settings that still have to prove themselves: the device goes back to the old ones if they don't work.
 typedef struct {
-    char host[P2P_DDNS_HOST_LEN]; // "" = off
-    char token[P2P_DDNS_TOKEN_LEN];
-} p2p_ddns_cfg_t;
+    char ssid[33];
+    char pass[65];
+    uint8_t state;       // p2p_wifi_try_t
+    uint8_t recovery;    // entered in Wi-Fi recovery: if they fail, offer that page again
+} p2p_new_wifi_t;
+
+typedef enum { P2P_WIFI_TRY_NONE, P2P_WIFI_TRY_NEXT, P2P_WIFI_TRY_FAILED } p2p_wifi_try_t;
 
 typedef struct {
     char ssid[33];
     char wifi_pass[65];
+    p2p_new_wifi_t new_wifi;
+    char setup_code[13];    // password of the setup and recovery Wi-Fi
     bool admin_set;
     uint8_t admin_salt[16];
     uint8_t admin_hash[32];
     uint8_t wg_priv[32];
     char relays[256];
     char ep_override[72];
-    p2p_ddns_cfg_t ddns;
+    p2p_ddns_cfg_t ddns;    // saved as one blob, so that a power cut can't send an old password to a new server
     char web_client[128];   // browser client URL for invite links
     bool ui_tunnel_only;    // admin UI reachable only from inside the tunnel
     p2p_wol_t wol[P2P_MAX_WOL]; // Wake-on-LAN targets (name[0] == 0: empty)   // "host:port" advertised instead of auto-detected endpoint ("" = auto)
@@ -56,6 +62,11 @@ void p2p_config_lock(void);
 void p2p_config_unlock(void);
 
 esp_err_t p2p_config_save_wifi(const char *ssid, const char *pass);
+esp_err_t p2p_config_save_new_wifi(const p2p_new_wifi_t *w); // NULL: forget
+esp_err_t p2p_config_save_setup_code(const char *code);
+// Wi-Fi recovery at the next start, once.
+esp_err_t p2p_config_request_recovery(void);
+bool p2p_config_take_recovery(void);
 esp_err_t p2p_config_save_admin(const uint8_t salt[16], const uint8_t hash[32]);
 esp_err_t p2p_config_save_relays(const char *relays);
 esp_err_t p2p_config_save_ep_override(const char *ep);

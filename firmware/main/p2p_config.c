@@ -86,6 +86,10 @@ esp_err_t p2p_config_load(void)
     get_str(h, "relays", s_cfg.relays, sizeof(s_cfg.relays));
     get_str(h, "ep_override", s_cfg.ep_override, sizeof(s_cfg.ep_override));
     get_str(h, "webclient", s_cfg.web_client, sizeof(s_cfg.web_client));
+    get_str(h, "setup_code", s_cfg.setup_code, sizeof(s_cfg.setup_code));
+    if (get_blob(h, "new_wifi", &s_cfg.new_wifi, sizeof(s_cfg.new_wifi)) != ESP_OK) {
+        memset(&s_cfg.new_wifi, 0, sizeof(s_cfg.new_wifi));
+    }
     if (get_blob(h, "ddns", &s_cfg.ddns, sizeof(s_cfg.ddns)) != ESP_OK) {
         memset(&s_cfg.ddns, 0, sizeof(s_cfg.ddns));
     }
@@ -151,6 +155,39 @@ esp_err_t p2p_config_save_wifi(const char *ssid, const char *pass)
     strlcpy(s_cfg.wifi_pass, pass, sizeof(s_cfg.wifi_pass));
     esp_err_t err = commit("ssid", NULL, 0, s_cfg.ssid);
     return err == ESP_OK ? commit("wifi_pass", NULL, 0, s_cfg.wifi_pass) : err;
+}
+
+esp_err_t p2p_config_save_new_wifi(const p2p_new_wifi_t *w)
+{
+    static const p2p_new_wifi_t none;
+    p2p_new_wifi_t copy = w ? *w : none;
+    esp_err_t err = commit("new_wifi", &copy, sizeof(copy), NULL);
+    if (err == ESP_OK) {
+        s_cfg.new_wifi = copy;
+    }
+    return err;
+}
+
+esp_err_t p2p_config_save_setup_code(const char *code)
+{
+    strlcpy(s_cfg.setup_code, code, sizeof(s_cfg.setup_code));
+    return commit("setup_code", NULL, 0, s_cfg.setup_code);
+}
+
+static esp_err_t save_recovery(uint8_t on) { return commit("recovery", &on, 1, NULL); }
+
+esp_err_t p2p_config_request_recovery(void) { return save_recovery(1); }
+
+bool p2p_config_take_recovery(void)
+{
+    uint8_t on = 0;
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        if (get_blob(h, "recovery", &on, 1) != ESP_OK) on = 0;
+        nvs_close(h);
+    }
+    // Only if it can be cleared: a device stuck in recovery would be worse than none.
+    return on == 1 && save_recovery(0) == ESP_OK;
 }
 
 esp_err_t p2p_config_save_admin(const uint8_t salt[16], const uint8_t hash[32])
