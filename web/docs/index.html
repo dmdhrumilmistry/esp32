@@ -70,6 +70,7 @@ details[open] summary{margin-bottom:8px}details>:last-child{margin-bottom:0}
     <li><a href="#name">Fixed name</a></li>
     <li><a href="#access">Manage access</a></li>
     <li><a href="#update">Update</a></li>
+    <li><a href="#code">Recovery code</a></li>
     <li><a href="#wifi">Change the Wi-Fi</a></li>
     <li><a href="#reset">Restart and reset</a></li>
     <li><a href="#trouble">Troubleshooting</a></li>
@@ -139,7 +140,7 @@ chmod +x esp32-installer-linux-x64
     </details>
   </li>
   <li>Choose <b>p2ptun</b>, then your board, then <b>First installation</b>. This erases everything that was saved on the board.</li>
-  <li>When it's done, it shows the name and password of the setup Wi-Fi. <b>Write the password down</b>: it is also your recovery code.</li>
+  <li>When it's done, it shows the name and password of the setup Wi-Fi. <b>Write the password down</b>: it is also your <a href="#code">recovery code</a>.</li>
 </ol>
 <p class="note">If the page lists no release yet, there is nothing to download. Build from source instead.</p>
 
@@ -305,6 +306,38 @@ python3 p2ptun.py resolve --away -o p2ptun.conf # Windows, macOS: a file for the
 <p>Afterwards, open the board's page and check that your phones are still listed. Boards from before the recovery code existed get one with the update: press <b class="ui">Show recovery code</b> and write it down.</p>
 </section>
 
+<section id="code">
+<h2>Recovery code</h2>
+<p>The recovery code is the password of the board's own Wi-Fi, <code>p2ptun-setup-xxxx</code>. You need it to <a href="#wifi-button">change the Wi-Fi without logging in</a>. It has 12 small letters and digits, and every board has its own.</p>
+<h3>Where to find it</h3>
+<div class="scroll"><table>
+  <tr><th>Situation</th><th>Where</th></tr>
+  <tr><td>You're installing the board</td><td>The installer shows it at the end, as the password of the setup Wi-Fi.</td></tr>
+  <tr><td>You can log in to the board's page</td><td>Open <code>http://p2ptun.local/</code>, go to <b class="ui">Settings</b> and press <b class="ui">Show recovery code</b>.</td></tr>
+  <tr><td>You can't log in, or the board is offline</td><td><a href="#serial">Read it by USB</a>. You need the board and a computer.</td></tr>
+</table></div>
+<p class="note"><b>Save it now</b>, for example in your password manager, but don't stick it on the board. It's most useful when the board's page doesn't open any more.</p>
+<h3>When it changes</h3>
+<p>Only after a <a href="#factory">factory reset</a> or a <b>First installation</b>. Updates, a new Wi-Fi and a new admin password don't change it.</p>
+<h3 id="serial">Read it by USB</h3>
+<p>The board prints the code over USB whenever it opens its own Wi-Fi.</p>
+<ol>
+  <li>Connect the board to a computer with a USB data cable and wait until it has started, about 10 seconds.</li>
+  <li>Install a serial monitor (it needs Python 3) and list the ports. The board is the one with "USB" in its description, not "Bluetooth".
+    <pre><code>pip install pyserial
+python -m serial.tools.list_ports -v</code></pre></li>
+  <li>Start it with the board's port, for example <code>COM5</code>, <code>/dev/ttyUSB0</code>, <code>/dev/ttyACM0</code> or <code>/dev/cu.usbmodem101</code>:
+    <pre><code>python -m serial.tools.miniterm COM5 115200</code></pre></li>
+  <li>Press <b>BOOT three times</b> within 3 seconds. The board restarts and prints the code after <code>Password:</code>
+    <pre><code>W wifi:  SETUP MODE
+W wifi:   Wi-Fi:    p2ptun-setup-3fa2
+W wifi:   Password: k7xq2mvh9tnp
+W wifi:   Open:     http://192.168.4.1/</code></pre></li>
+  <li>Close the monitor with <code>Ctrl+]</code>. If you don't want to change the Wi-Fi, press RESET or unplug the board for a moment. It then joins your home Wi-Fi as before.</li>
+</ol>
+<p>Someone who has the board in their hands can do the same, so keep it in a safe place. The code opens only the page for changing the Wi-Fi. It doesn't give access to your network or to the admin page.</p>
+</section>
+
 <section id="wifi">
 <h2>Change the Wi-Fi</h2>
 <p>For a new router, a new Wi-Fi password, or a new place. Keys and everyone's access stay. The board tries the new Wi-Fi for a minute. If that doesn't work, it goes back to the old settings, so a typo can't lock you out.</p>
@@ -313,14 +346,10 @@ python3 p2ptun.py resolve --away -o p2ptun.conf # Windows, macOS: a file for the
 <h3 id="wifi-button">When you can't: three presses, no login</h3>
 <ol>
   <li>With the board running, press <b>BOOT three times</b> within 3 seconds. Short presses, don't hold it.</li>
-  <li>Join the Wi-Fi <code>p2ptun-setup-xxxx</code>. Its password is your recovery code.</li>
+  <li>Join the Wi-Fi <code>p2ptun-setup-xxxx</code>. Its password is your <a href="#code">recovery code</a>.</li>
   <li>Open <code>http://192.168.4.1/</code>, enter the new Wi-Fi and press <b class="ui">Save &amp; reboot</b>.</li>
 </ol>
 <p>If the board can't join, it opens <code>p2ptun-setup-xxxx</code> again after about a minute, and the page says so. After 10 minutes without a change it returns to normal.</p>
-<h3 id="code">You don't have the recovery code</h3>
-<p>The board prints it over USB whenever it opens that Wi-Fi. Connect it to a computer, start a serial monitor with 115200 baud, then press BOOT three times. With your own port instead of <code>COM5</code>:</p>
-<pre><code>pip install pyserial
-python -m serial.tools.miniterm COM5 115200     # Linux: /dev/ttyUSB0 or /dev/ttyACM0</code></pre>
 </section>
 
 <section id="reset">
@@ -335,7 +364,7 @@ python -m serial.tools.miniterm COM5 115200     # Linux: /dev/ttyUSB0 or /dev/tt
 <h3 id="factory">Factory reset</h3>
 <div class="note bad"><p>This can't be undone. It erases the Wi-Fi settings, the admin password, the board's keys, the fixed name and all access. Every phone and computer has to be invited again.</p></div>
 <ol>
-  <li>Connect the board to a computer and open a <a href="#code">serial monitor</a>. You need it to read the new setup password.</li>
+  <li>Connect the board to a computer and open a <a href="#serial">serial monitor</a>. You need it to read the new setup password.</li>
   <li>Let the board start. Holding BOOT <i>while you plug it in</i> does something else: it then waits for new firmware.</li>
   <li>Hold <b>BOOT</b> for 5 seconds. The board erases its settings, restarts, and shows the new <code>p2ptun-setup-xxxx</code> password in the monitor. Write it down.</li>
   <li>Continue with the <a href="#setup">first-time setup</a>.</li>

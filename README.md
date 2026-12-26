@@ -170,6 +170,7 @@ router or its password changed:
 1. Press BOOT three times within 3 seconds. The device restarts and opens the Wi-Fi `p2ptun-setup-xxxx`.
 2. Join it with the **recovery code** and open `http://192.168.4.1/`. The code is the setup password from above. It
    stays the same, *Settings → Show recovery code* shows it, and so does the serial monitor. Write it down.
+   [Where to find it](https://dmdhrumilmistry.github.io/esp32/docs/#code), also without a login.
 3. Enter the new network. No login is needed, and nothing else changes. If the device can't join within a minute, it
    opens this page again.
 
