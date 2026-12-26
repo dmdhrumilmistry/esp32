@@ -59,6 +59,18 @@ td.v{word-break:normal;white-space:nowrap}
   </form>
 </section>
 
+<!-- WI-FI RECOVERY -->
+<section id="v-recovery" class="card narrow hide">
+  <h2>Change Wi-Fi</h2>
+  <p class="k" style="text-transform:none">Everything else on the device stays as it is. It closes this page after 10 minutes.</p>
+  <form id="f-rec">
+    <label>Wi-Fi network (SSID)</label><input name="ssid" required maxlength="32" autocomplete="off">
+    <label>Wi-Fi password</label><input name="wifi_pass" type="password" maxlength="63" autocomplete="new-password">
+    <div class="row" style="margin-top:14px"><button class="primary">Save &amp; reboot</button></div>
+    <div class="msg" id="m-rec"></div>
+  </form>
+</section>
+
 <!-- LOGIN -->
 <section id="v-login" class="card narrow hide">
   <h2>Admin login</h2>
@@ -184,13 +196,26 @@ td.v{word-break:normal;white-space:nowrap}
         <div class="row" style="margin-top:12px"><button>Change password</button></div>
         <div class="msg" id="m-pass"></div>
       </form>
+      <form id="f-wifi">
+        <label>Wi-Fi network (SSID)</label><input name="ssid" required maxlength="32" autocomplete="off">
+        <label>Wi-Fi password</label><input name="wifi_pass" type="password" maxlength="63" autocomplete="new-password">
+        <div class="row" style="margin-top:12px"><button>Change Wi-Fi</button><button type="button" id="rec-show">Show recovery code</button></div>
+        <div class="msg" id="m-wifi"></div>
+        <p class="k" style="text-transform:none">Restarts the device to try the new network. If it can't join within a minute, it goes back to the current one.</p>
+        <p class="k hide" style="text-transform:none" id="rec-box">Write this down. If the device can't reach its Wi-Fi any more, press its BOOT button three times, join the Wi-Fi <b id="rec-ssid"></b> with the password <b id="rec-code" class="v"></b> and open http://192.168.4.1/. No login is needed there.</p>
+      </form>
       <form id="f-ddns">
-        <label>Fixed name (dynv6, free): clients keep working when your home address changes</label>
-        <input name="host" maxlength="63" placeholder="myhome.dynv6.net" autocomplete="off" autocapitalize="none" spellcheck="false">
-        <label>dynv6 token</label><input name="token" type="password" maxlength="64" autocomplete="off">
-        <div class="row" style="margin-top:12px"><button>Save name</button><span id="d-ddns" class="k" style="text-transform:none"></span></div>
+        <label>Fixed name: clients keep working when your home address changes</label>
+        <select name="service"></select>
+        <label>Name</label><input name="host" maxlength="63" placeholder="myhome.example.org" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <div id="dd-user"><label>User name</label><input name="user" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        <label id="dd-secret">Password or token</label><input name="secret" type="password" maxlength="128" autocomplete="new-password">
+        <div id="dd-url"><label>Update URL</label><input name="url" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <p class="k" style="text-transform:none">Placeholders: {host}, {label} (its first part), {token}, {ipv4}, {ipv6}, {ips} (both). With a user name, the password is sent as HTTP Basic authentication.</p></div>
+        <div class="row" style="margin-top:12px"><button>Save name</button></div>
+        <p class="k" style="text-transform:none" id="d-ddns"></p>
         <div class="msg" id="m-ddns"></div>
-        <p class="k" style="text-transform:none">Create a zone at dynv6.com and copy its token. Tunnel traffic never goes through dynv6, but anyone who knows the name can look up your home address. Empty name = off. Clients that already have a config need a new one, once.</p>
+        <p class="k" style="text-transform:none">Works with any dynamic DNS service that supports DynDNS2 or a similar update URL. Tunnel traffic never goes through it, but anyone who knows the name can look up your home address. Empty name = off. Clients that already have a config need a new one, once.</p>
       </form>
       <form id="f-ep">
         <label>Public endpoint override (host:port, empty = automatic)</label><input name="endpoint" maxlength="71" placeholder="e.g. vpn.example.com:51820">
@@ -241,7 +266,7 @@ for (const id of ["f-relays", "f-lock", "f-wc", "f-ep"]) $(id).addEventListener(
 function msg(id, text, good) { const m = $(id); m.textContent = text || ""; m.className = "msg " + (good ? "good" : "err"); }
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function show(view) {
-  for (const v of ["setup", "login", "admin"]) $("v-" + v).classList.toggle("hide", v !== view);
+  for (const v of ["setup", "recovery", "login", "admin"]) $("v-" + v).classList.toggle("hide", v !== view);
   $("logout").classList.toggle("hide", view !== "admin");
 }
 function expiryText(t) {
@@ -332,6 +357,10 @@ async function load() {
   try { state = await api("/api/state"); } catch (e) { return; }
   show(state.mode);
   clearInterval(timer);
+  if (state.mode === "recovery") {
+    $("f-rec").ssid.value = state.failed || state.ssid;
+    if (state.failed) msg("m-rec", `The device couldn't join "${state.failed}". Check the name and password. It supports 2.4 GHz networks only.`);
+  }
   if (state.mode === "admin") { render(); timer = setInterval(refresh, 5000); }
 }
 async function refresh() {
@@ -347,10 +376,15 @@ function render() {
   $("d-reach-hint").textContent = d.reach_via === "stun"
     ? (d.public_ep6 ? "Phones on networks with IPv6 can connect over IPv6. Everywhere else: hole" : "Hole") + "-punching only: the desktop Python client works from most networks, but phones / the stock WireGuard app usually need a router mapping. Enable UPnP or NAT-PMP on your router, or forward UDP " + (d.lan_ep || "51820") + " and set the endpoint override below."
     : (d.reach_ep ? "Directly reachable: any WireGuard client (phones, Windows, macOS, Linux) can connect." : "");
+  if (!dirty.has("f-wifi")) $("f-wifi").ssid.value = d.wifi_ssid;
   const fd = $("f-ddns");
-  if (!dirty.has("f-ddns")) fd.host.value = d.ddns_host || "";
-  fd.token.placeholder = d.ddns_host ? "saved (leave empty to keep it)" : "";
-  $("d-ddns").textContent = d.ddns_status;
+  if (!dirty.has("f-ddns")) {
+    const known = DDNS.findIndex(s => s.url === d.ddns_url);
+    fd.service.value = d.ddns_host && known < 0 ? DDNS.length - 1 : Math.max(known, 0);
+    fd.host.value = d.ddns_host; fd.user.value = d.ddns_user;
+    ddnsFields(d.ddns_host ? d.ddns_url : undefined);
+  }
+  $("d-ddns").textContent = "Status: " + d.ddns_status;
   const fe = $("f-ep").endpoint;
   if (!dirty.has("f-ep")) fe.value = d.ep_override || "";
   $("d-lan").textContent = d.lan_subnet || "—";
@@ -469,12 +503,53 @@ form("f-lock", async (v, f) => {
 form("f-wc", async (v) => {
   try { await api("/api/webclient", {url: v.url.trim()}); dirty.delete("f-wc"); msg("m-wc", "Saved.", true); refresh(); } catch (e) { msg("m-wc", e.message); }
 });
+// Only this page knows the services: the device works with any update URL. user: "ask", "host" (the name) or "" (none)
+const DDNS = [
+  {name: "deSEC (dedyn.io)", url: "https://update.dedyn.io/?hostname={host}&myipv4={ipv4|}&myipv6={ipv6|}", user: "host", hint: "myhome.dedyn.io"},
+  {name: "DuckDNS", url: "https://www.duckdns.org/update?domains={label}&token={token}&ip={ipv4}&ipv6={ipv6}", user: "", hint: "myhome.duckdns.org"},
+  {name: "Dynu", url: "https://api.dynu.com/nic/update?hostname={host}&myip={ipv4|no}&myipv6={ipv6}", user: "ask", hint: "myhome.example.org"},
+  {name: "dynv6", url: "https://dynv6.com/api/update?hostname={host}&token={token}&ipv4={ipv4|-}&ipv6={ipv6}", user: "", hint: "myhome.dynv6.net"},
+  {name: "No-IP", url: "https://dynupdate.no-ip.com/nic/update?hostname={host}&myip={ips}", user: "ask", hint: "myhome.example.org"},
+  {name: "Another service (DynDNS2 or own URL)", url: "https://SERVER/nic/update?hostname={host}&myip={ips}", user: "ask", hint: "myhome.example.org", own: true},
+];
+DDNS.forEach((s, i) => { const o = el("option", s.name); o.value = i; $("f-ddns").service.append(o); });
+function ddnsFields(url) {
+  const f = $("f-ddns"), s = DDNS[f.service.value];
+  f.url.value = url === undefined ? s.url : url;
+  f.host.placeholder = s.hint;
+  $("dd-url").classList.toggle("hide", !s.own);
+  $("dd-user").classList.toggle("hide", s.user !== "ask");
+  const saved = state.device.ddns_host && state.device.ddns_url === f.url.value;
+  f.secret.placeholder = saved ? "saved (leave empty to keep it)" : "";
+}
+$("f-ddns").service.onchange = () => ddnsFields();
 form("f-ddns", async (v, f) => {
+  const s = DDNS[v.service], host = v.host.trim().toLowerCase();
+  const user = s.user === "ask" ? v.user.trim() : s.user === "host" ? host : "";
   try {
-    await api("/api/ddns", {host: v.host.trim().toLowerCase(), token: v.token.trim()});
-    f.token.value = ""; dirty.delete("f-ddns"); msg("m-ddns", "Saved.", true); refresh();
+    await api("/api/ddns", {host, url: v.url.trim(), user, secret: v.secret});
+    f.secret.value = ""; dirty.delete("f-ddns"); msg("m-ddns", "Saved.", true); refresh();
   } catch (e) { msg("m-ddns", e.message); }
 });
+form("f-wifi", async (v, f) => {
+  if (!confirm(`Restart and switch to "${v.ssid}"? Tunnels drop for a moment.`)) return;
+  try {
+    await api("/api/wifi", {ssid: v.ssid, wifi_pass: v.wifi_pass});
+    f.wifi_pass.value = ""; dirty.delete("f-wifi"); msg("m-wifi", "Restarting to try the new network.", true);
+  } catch (e) { msg("m-wifi", e.message); }
+});
+form("f-rec", async (v) => {
+  try {
+    await api("/api/wifi", {ssid: v.ssid, wifi_pass: v.wifi_pass});
+    msg("m-rec", "Restarting to join that network. If it doesn't work, this Wi-Fi appears again in about a minute.", true);
+  } catch (e) { msg("m-rec", e.message); }
+});
+$("rec-show").onclick = async () => {
+  try {
+    const r = await api("/api/recovery-code", {});
+    $("rec-ssid").textContent = r.ssid; $("rec-code").textContent = r.code; $("rec-box").classList.remove("hide");
+  } catch (e) { msg("m-wifi", e.message); }
+};
 form("f-ep", async (v) => {
   try { await api("/api/endpoint", {endpoint: v.endpoint.trim()}); dirty.delete("f-ep"); msg("m-ep", "Saved.", true); refresh(); } catch (e) { msg("m-ep", e.message); }
 });

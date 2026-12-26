@@ -31,8 +31,11 @@ controls who may connect, and can cut off any active connection instantly.
   (NAT-PMP / UPnP-IGD, verified against STUN), or you set a manual endpoint. The stock WireGuard
   app on any OS can then dial it directly, even from carrier networks where hole punching fails.
   If your provider puts IPv4 behind carrier-grade NAT, the tunnel runs over **IPv6** when both networks have it.
-* **Survives address changes:** give the device a free [dynv6](https://dynv6.com) name, and it keeps the name pointed
-  at your home. Clients import their config once. Without a name, the browser client tells you when to import again.
+* **Survives address changes:** give the device a name from any dynamic DNS service (many are free), and it keeps the
+  name pointed at your home. Clients import their config once. Without a name, the browser client tells you when to
+  import again.
+* **New Wi-Fi without a login:** changed your router? Press BOOT three times and enter the new Wi-Fi settings. Keys,
+  clients and rules stay. If the new network can't be joined, the device goes back to the old one by itself.
 * **One-scan pairing:** in the device UI press **Invite a device**, scan the QR code with the
   phone (or open the link on a computer) and tap **Pair**. The key is created on that device and
   authorized automatically with the access rules and expiry you chose. Invites are single-use,
@@ -83,13 +86,14 @@ The reachability panel in the device UI tells you which case you're in.
 | Web UI attacks | PBKDF2-SHA256 password hash, lockout per address after 5 wrong tries (with a limit for all addresses together), random 256-bit `HttpOnly; SameSite=Strict` session cookie, JSON-only POST (CSRF), strict CSP, `X-Frame-Options: DENY`, no external resources, all output via `textContent`. |
 | Router port mapping exposes the device | Only the WireGuard UDP port is mapped. WireGuard silently drops anything not authenticated by an authorized key, and the web UI is never mapped. UPnP/NAT-PMP is spoken only with the default gateway, and a mapping is advertised only when its external IP matches what STUN sees. A fake answer can at worst give a wrong port, so clients fail to connect but are never redirected to another host. WireGuard authentication still applies either way. Turn it off with `CONFIG_P2PTUN_PORTMAP`. |
 | The public IPv6 address exposes the device | Every incoming IPv6 packet is dropped before it reaches a service, except ICMPv6, the WireGuard port and replies to the device's own connections. The web UI can't be opened over IPv6. |
-| The DNS name's token leaks | The token goes only to dynv6, over HTTPS with a verified certificate and without following redirects. It is never logged or shown again, and a factory reset erases it. Someone who has it could point the name elsewhere, which stops connections but can't redirect them: WireGuard checks the device's key. The name itself is public and reveals your home address. |
+| The DNS name's password or token leaks | It goes only to the update URL you chose, over HTTPS with a verified certificate and without following redirects. It is never logged or shown again, a changed URL or user name needs it entered again, and a factory reset erases it. Someone who has it could point the name elsewhere, which stops connections but can't redirect them: WireGuard checks the device's key. The name itself is public and reveals your home address. |
+| Wi-Fi recovery is misused | It starts only with three presses of the button on the device, never over the network. Its Wi-Fi is WPA2 with the device's own random recovery code, closes after 10 minutes, and its page can change the Wi-Fi settings and nothing else. It shows no keys, clients or passwords. |
 | Browser client key theft | The key is created and kept in the browser (optional passphrase: PBKDF2-SHA256 310k + AES-GCM). The page loads no third-party code, and its CSP allows only `wss:` connections (relays). It also makes a WebRTC STUN request to Google/Cloudflare to learn the network's public IP, so those servers see that IP. Host it on its **own origin**: every `<user>.github.io/*` Pages site shares one origin, and so one `localStorage`. |
 | Invite link leaks | An invite is single-use, valid 15 minutes, RAM-only and created only by a logged-in admin. Its secret travels in the URL `#fragment`, which browsers never send to the web server, and the client strips it from the address bar. Every pairing is logged, and the admin can revoke a pending invite or block the resulting peer. |
 | Event log flooded by replays | Knocks are de-duplicated on their encrypted content, rejected knocks are coalesced per peer per minute, and knock traffic has its own ring, so it can't evict login or admin events. |
 | Unconfigured device hijacked | The setup AP is WPA2 with a random password that is shown only on the serial console. |
 | Weak keys at first boot | Keys are generated with the bootloader entropy source enabled (the ESP32 RNG is only a true RNG while RF or that source is on). |
-| Device stolen | Enable **Secure Boot v2 + Flash Encryption + NVS encryption** for production (lines in `firmware/sdkconfig.defaults`). Hold BOOT for 5 s while it runs to wipe all keys and settings. |
+| Device stolen | Enable **Secure Boot v2 + Flash Encryption + NVS encryption** for production (lines in `firmware/sdkconfig.defaults`). Hold BOOT for 5 s while it runs to wipe all keys and settings. Without flash encryption, someone who has the device can read everything on it, including the Wi-Fi password. |
 
 **Use it only on networks you own or are authorized to access.** A device like this is a bridge
 into the LAN it sits on.
@@ -158,6 +162,17 @@ W wifi:   Open:     http://192.168.4.1/
 Join that Wi-Fi, open the page, enter your Wi-Fi credentials and an admin password. The device
 reboots onto your network. Open `http://p2ptun.local/` (or `http://<device-ip>/`) and log in.
 
+**To change the Wi-Fi later**, use *Settings → Wi-Fi* in the device UI. If you can't reach it any more, because the
+router or its password changed:
+
+1. Press BOOT three times within 3 seconds. The device restarts and opens the Wi-Fi `p2ptun-setup-xxxx`.
+2. Join it with the **recovery code** and open `http://192.168.4.1/`. The code is the setup password from above. It
+   stays the same, *Settings → Show recovery code* shows it, and so does the serial monitor. Write it down.
+3. Enter the new network. No login is needed, and nothing else changes. If the device can't join within a minute, it
+   opens this page again.
+
+A device installed before this feature existed gets its recovery code when it is updated.
+
 ### 3. Connect a phone or any computer (one scan)
 
 The browser client must be hosted somewhere. Enable GitHub Pages for this repo (*Settings → Pages →
@@ -176,10 +191,18 @@ tap **Connect**: the device then opens its router's firewall for you. The page s
 
 **So that a new home address doesn't need a new import** (recommended, do it before you add clients):
 
-1. Create a free account at [dynv6.com](https://dynv6.com), add a zone such as `myhome.dynv6.net` and copy its token.
-2. In the device UI under *Settings → Fixed name*, enter both. The status changes to "up to date".
+1. Get a name from a dynamic DNS service, for example [deSEC](https://desec.io), [dynv6](https://dynv6.com),
+   [DuckDNS](https://www.duckdns.org), [Dynu](https://www.dynu.com) or [No-IP](https://www.noip.com). If your provider
+   uses carrier-grade NAT, it must support IPv6 (AAAA records).
+2. In the device UI under *Settings → Fixed name*, choose the service and enter the name and its password or token.
+   The status changes to "up to date".
 3. Clients that already have a config: tap **Connect** once more and import the new one. From then on, after an
    address change, turn WireGuard off and on. The apps look the name up only when the tunnel starts.
+
+Any other service works too: choose *Another service* and enter its update URL. Most speak the **DynDNS2** protocol, so
+that's usually `https://<server>/nic/update?hostname={host}&myip={ips}` with a user name and password. The
+placeholders are `{host}`, `{label}` (first part of the name), `{token}`, `{ipv4}`, `{ipv6}` and `{ips}` (both). A
+parameter without a value is left out, or sent as `x` if you write `{ipv4|x}`.
 
 Prefer copy/paste? The device UI also has **Authorize a client by public key**: paste the key the
 browser client (or `p2ptun.py genkey`) shows, and paste the JSON the device returns back into the client.
@@ -215,7 +238,8 @@ firmware/                      ESP-IDF project
   main/p2p_crypto.c            BIP-340 Schnorr, Nostr events, signaling envelope (portable, host-tested)
   main/p2p_stun.c              STUN Binding client (portable, host-tested)
   main/p2p_portmap*.c          NAT-PMP / UPnP-IGD port mapping + reachability (protocol code host-tested)
-  main/p2p_ddns*.c             keeps a DNS name pointed at the device (rules host-tested)
+  main/p2p_ddns*.c             keeps a DNS name pointed at the device, any DynDNS2/HTTPS service (rules host-tested)
+  main/p2p_button.c            BOOT button: Wi-Fi recovery and factory reset (portable, host-tested)
   main/p2p_acl.c               per-peer access rules: parser + packet matcher (portable, host-tested)
   main/p2p_events.c            in-RAM security event log (admin events kept apart from knock traffic)
   main/p2p_invites.c           one-scan pairing invites (single-use, 15 min, RAM only)
@@ -256,7 +280,8 @@ The firmware's crypto and STUN code is compiled for the host and checked against
 
 `tests/test_emulator.py` boots the real firmware in QEMU, connects a WireGuard client, reaches the LAN
 through the tunnel, and attacks it: replayed packets, stalled and oversized requests, deeply nested JSON,
-password guessing. It also changes the network's IPv6 prefix and checks that the DNS name follows. Its docstring has the build steps, and a run takes about 4 minutes. QEMU has no Wi-Fi
+password guessing. It also changes the network's IPv6 prefix and checks that the DNS name follows, and changes the
+Wi-Fi settings with and without a login. Its docstring has the build steps, and a run takes about 6 minutes. QEMU has no Wi-Fi
 radio and no internet, so Wi-Fi, relays, STUN and port mapping must be checked on a real board.
 
 ## Why Nostr + WireGuard and not WebRTC?

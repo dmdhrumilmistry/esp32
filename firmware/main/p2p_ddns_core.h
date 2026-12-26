@@ -1,4 +1,11 @@
-// A fixed name for a changing address: what to ask the DNS service for, and when.
+// A fixed name for a changing address: what to ask a dynamic DNS service for, and when.
+//
+// Works with any service that takes an HTTPS GET, which includes the DynDNS2 protocol most of them share. The
+// service is described by a URL with placeholders, so the firmware knows no provider:
+//   {host} full name   {label} its first part   {token} the password or token
+//   {ipv4} {ipv6} current address   {ips} both, comma separated
+// A parameter whose address doesn't exist is left out. {ipv4|x} sends x instead ({ipv4|}: an empty value).
+//
 // Portable (no ESP-IDF includes): host-tested by tests/test_ddns.py. The task is in p2p_ddns.c.
 #pragma once
 
@@ -7,8 +14,16 @@
 #include <stdint.h>
 
 #define P2P_DDNS_HOST_LEN 64
-#define P2P_DDNS_TOKEN_LEN 65
-#define P2P_DDNS_QUERY_LEN 256
+#define P2P_DDNS_URL_LEN 201
+#define P2P_DDNS_REQUEST_LEN 900 // expanded URL
+#define P2P_DDNS_REPLY_LEN 32    // the part of the answer that matters
+
+typedef struct {
+    char host[P2P_DDNS_HOST_LEN]; // "" = off
+    char user[65];                // "" = no HTTP Basic authentication
+    char secret[129];             // password or token
+    char url[P2P_DDNS_URL_LEN];
+} p2p_ddns_cfg_t;
 
 typedef struct {
     char ip4[16]; // "" = clients can't reach the device over IPv4
@@ -17,8 +32,9 @@ typedef struct {
 
 typedef enum {
     P2P_DDNS_OK,
-    P2P_DDNS_REFUSED, // wrong name or token: retrying soon is pointless
-    P2P_DDNS_RETRY,   // network or server trouble
+    P2P_DDNS_NO_ANSWER,
+    P2P_DDNS_LATER,   // the service has trouble
+    P2P_DDNS_REFUSED, // needs the owner: wrong name, password or URL
 } p2p_ddns_result_t;
 
 typedef struct {
@@ -30,17 +46,16 @@ typedef struct {
     int64_t refresh_s;    // repeat an unchanged address after this
 } p2p_ddns_sched_t;
 
-// Lower-case DNS name with at least two labels, not an IP address.
-bool p2p_ddns_valid_host(const char *s);
-bool p2p_ddns_valid_token(const char *s);
+// NULL if the settings can be used, else what's wrong with them. allow_http: tests only.
+const char *p2p_ddns_check(const p2p_ddns_cfg_t *c, bool allow_http);
 
-// Query string of a dynv6 update. Without an IPv4 address the name's old one is removed: the WireGuard apps
-// prefer IPv4 whenever a name has it. False if it doesn't fit.
-bool p2p_ddns_query(char *out, size_t len, const char *host, const char *token, const p2p_ddns_addr_t *a);
+// The URL to request. False if it doesn't fit.
+bool p2p_ddns_request(char *out, size_t len, const p2p_ddns_cfg_t *c, const p2p_ddns_addr_t *a);
 
-p2p_ddns_result_t p2p_ddns_result(int http_status); // <= 0: no answer
+// http_status <= 0: no answer. reply: start of the body, NUL-terminated.
+p2p_ddns_result_t p2p_ddns_result(int http_status, const char *reply);
 
-// Does the name point to exactly these addresses?
+// Does the name point to exactly these addresses, as far as the service told us?
 bool p2p_ddns_current(const p2p_ddns_sched_t *s, const p2p_ddns_addr_t *a);
 // Zero-initialized schedule: due at once. now_s only has to be monotonic.
 bool p2p_ddns_due(const p2p_ddns_sched_t *s, int64_t now_s, const p2p_ddns_addr_t *a);

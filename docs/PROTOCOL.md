@@ -94,7 +94,7 @@ only work if the device can be dialled directly. The device tries to make that t
 2. The router's claimed external IP is **cross-checked against STUN**. If STUN hasn't confirmed it,
    it's private (double NAT or CGNAT), or it differs from what STUN sees, the mapping isn't advertised.
    The UPnP description and control URLs must point at the gateway itself.
-3. An admin can set a **manual endpoint** (a router port forward, optionally a DDNS name).
+3. An admin can set a **manual endpoint** (a router port forward, optionally a dynamic DNS name).
 4. **IPv6**: if none of the above works and both networks have IPv6, the tunnel runs over it. That covers the
    common case of a provider with carrier-grade NAT for IPv4. If the router's firewall blocks incoming IPv6, a
    knock makes the device send first, which opens it for that client's current address.

@@ -41,16 +41,36 @@ void p2p_wifi_gen_setup_password(char out[13])
     out[12] = '\0';
 }
 
+void p2p_wifi_setup_ssid(char out[33])
+{
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(out, 33, "p2ptun-setup-%02x%02x", mac[4], mac[5]);
+}
+
+// Only someone with the device in hand can read this.
+static void print_setup_info(const char *ssid, const char *pass)
+{
+    ESP_LOGW(TAG, "==================================================");
+    ESP_LOGW(TAG, " SETUP MODE");
+    ESP_LOGW(TAG, "  Wi-Fi:    %s", ssid);
+    ESP_LOGW(TAG, "  Password: %s", pass);
+    ESP_LOGW(TAG, "  Open:     http://192.168.4.1/");
+    ESP_LOGW(TAG, "==================================================");
+}
+
 #if CONFIG_P2PTUN_EMULATOR
 // ---------------------------------------------------------------------------
 // QEMU: emulated Ethernet, no radio
 // ---------------------------------------------------------------------------
 #include "esp_eth.h"
 
+static bool s_joins = true;
+
 static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     esp_netif_create_ip6_linklocal(arg);
-    xEventGroupSetBits(s_events, GOT_IP);
+    if (s_joins) xEventGroupSetBits(s_events, GOT_IP);
 }
 
 static esp_err_t start_ethernet(void)
@@ -72,8 +92,18 @@ static esp_err_t start_ethernet(void)
     return esp_eth_start(h);
 }
 
-esp_err_t p2p_wifi_start_sta(const char *ssid, const char *pass) { return start_ethernet(); }
-esp_err_t p2p_wifi_start_setup_ap(const char *pass) { return start_ethernet(); }
+esp_err_t p2p_wifi_start_sta(const char *ssid, const char *pass)
+{
+    s_joins = strcmp(ssid, "unreachable") != 0; // for the tests: a network that can't be joined
+    return start_ethernet();
+}
+esp_err_t p2p_wifi_start_setup_ap(const char *pass)
+{
+    char ssid[33];
+    p2p_wifi_setup_ssid(ssid);
+    print_setup_info(ssid, pass);
+    return start_ethernet();
+}
 
 #else
 // ---------------------------------------------------------------------------
@@ -130,12 +160,11 @@ esp_err_t p2p_wifi_start_setup_ap(const char *pass)
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-
     wifi_config_t cfg = {0};
-    int n = snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "p2ptun-setup-%02x%02x", mac[4], mac[5]);
-    cfg.ap.ssid_len = n;
+    char ssid[33];
+    p2p_wifi_setup_ssid(ssid);
+    cfg.ap.ssid_len = strlen(ssid);
+    memcpy(cfg.ap.ssid, ssid, cfg.ap.ssid_len);
     strlcpy((char *)cfg.ap.password, pass, sizeof(cfg.ap.password));
     cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
     cfg.ap.max_connection = 2;
@@ -145,12 +174,7 @@ esp_err_t p2p_wifi_start_setup_ap(const char *pass)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_LOGW(TAG, "==================================================");
-    ESP_LOGW(TAG, " SETUP MODE");
-    ESP_LOGW(TAG, "  Wi-Fi:    %s", (char *)cfg.ap.ssid);
-    ESP_LOGW(TAG, "  Password: %s", pass);
-    ESP_LOGW(TAG, "  Open:     http://192.168.4.1/");
-    ESP_LOGW(TAG, "==================================================");
+    print_setup_info(ssid, pass);
     return ESP_OK;
 }
 #endif

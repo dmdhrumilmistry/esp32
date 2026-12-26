@@ -43,12 +43,6 @@ config P2PTUN_WEB_CLIENT_URL
         this URL with the invite in the #fragment, which browsers never send to the server.
         Changeable in the web UI settings.
 
-config P2PTUN_DDNS_URL
-    string "dynv6 update URL" if P2PTUN_EMULATOR
-    default "https://dynv6.com/api/update"
-    help
-        Receives the owner's dynv6 token, so it can only be changed in emulator builds, for the tests.
-
 config P2PTUN_STUN_SERVERS
     string "STUN servers (comma separated host:port)"
     default "stun.l.google.com:19302,stun.cloudflare.com:3478"
@@ -59,7 +53,7 @@ config P2PTUN_NOSTR_KIND
     range 20000 29999
 
 config P2PTUN_RESET_GPIO
-    int "Factory-reset button GPIO (hold LOW for 5 s while running)"
+    int "Button GPIO (three presses: Wi-Fi recovery, held for 5 s: factory reset)"
     default 0
 
 config P2PTUN_EMULATOR

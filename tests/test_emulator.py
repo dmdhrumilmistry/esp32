@@ -32,18 +32,19 @@ BUILD = Path(__file__).resolve().parents[1] / "firmware/build-emulator"
 QEMU = shutil.which("qemu-system-xtensa")
 PASSWORD = "correct horse battery"
 JSON = {"Content-Type": "application/json"}
-DDNS_PORT = 18053  # CONFIG_P2PTUN_DDNS_URL in sdkconfig.emulator
 
 
-class FakeDynv6(http.server.BaseHTTPRequestHandler):
-    seen, status = [], 200
+class FakeDynDns(http.server.BaseHTTPRequestHandler):
+    """A DynDNS2 service."""
+    seen, status, reply = [], 200, "good"
 
     def do_GET(self):
-        self.seen.append({k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()})
+        self.seen.append({"path": self.path, "auth": self.headers["Authorization"], "agent": self.headers["User-Agent"]})
         self.send_response(self.status)
         if self.status == 302:
-            self.send_header("Location", f"http://10.0.2.2:{DDNS_PORT}/elsewhere?hostname=redirected")
+            self.send_header("Location", "/elsewhere")
         self.end_headers()
+        self.wfile.write(self.reply.encode())
 
     def log_message(self, *args):
         pass
@@ -120,6 +121,14 @@ class TestEmulator(unittest.TestCase):
         started the interface; Wi-Fi delivers none that early."""
         self.until("the network", lambda: "eth ip: " in self.log())
 
+    def restarted(self, timeout=60):
+        """QEMU leaves the ESP32's timer interrupt pending across a software restart, which crashes ESP-IDF's
+        start-up code before the application runs. So wait for the restart, then switch it off and on."""
+        self.until("the restart", lambda: self.log().count("rst:0x") > 1, timeout)
+        self.power_off()
+        type(self).qemu = subprocess.Popen(self.command)
+        self.online()
+
     def state(self):
         st, s = self.http("GET", "/api/state")
         self.assertEqual((st, s["mode"]), (200, "admin"))
@@ -135,12 +144,7 @@ class TestEmulator(unittest.TestCase):
         # Real networks may use all 32 characters.
         st, _ = self.http("POST", "/api/setup", {"ssid": "A" * 32, "wifi_pass": "12345678", "admin_pass": PASSWORD})
         self.assertEqual(st, 200)
-        # QEMU leaves the ESP32's timer interrupt pending across a software restart, which crashes ESP-IDF's
-        # start-up code before the application runs. So wait for the restart, then switch it off and on.
-        self.until("the restart", lambda: self.log().count("rst:0x") > 1)
-        self.power_off()
-        type(self).qemu = subprocess.Popen(self.command)
-        self.online()
+        self.restarted()
         self.until("login page", lambda: self.http("GET", "/api/state", timeout=5) == (200, {"mode": "login"}), 90)
         self.assertNotIn("Guru Meditation", self.log())
         self.assertEqual(self.http("POST", "/api/peers/add", {})[0], 401)
@@ -226,52 +230,67 @@ class TestEmulator(unittest.TestCase):
     def test_5_fixed_name(self):
         def ddns(**body):
             return self.http("POST", "/api/ddns", body)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", DDNS_PORT), FakeDynv6)
+
+        def device():
+            return self.state()["device"]
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeDynDns)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        seen, name, token = FakeDynv6.seen, "myhome.dynv6.net", "secret-token-123"
+        seen, name, secret = FakeDynDns.seen, "myhome.p2ptun.invalid", "s3cret &token"
+        base = f"http://10.0.2.2:{server.server_port}"
+        good = {"host": name, "user": "me", "secret": secret, "url": base + "/nic/update?hostname={host}&myip={ips}"}
 
-        self.until("a public IPv6 address", lambda: self.state()["device"]["public_ep6"])
-        for body in ({}, {"host": name}, {"host": name, "token": ""}, {"host": name, "token": "x&ipv4=1.2.3.4"},
-                     {"host": "bad host.net", "token": token}, {"host": "a.net&token=y", "token": token}):
-            self.assertEqual(ddns(**body)[0], 400, body)
+        self.until("a public IPv6 address", lambda: device()["public_ep6"])
+        for change in ({"host": None}, {"secret": ""}, {"host": "bad host.net"}, {"url": ""}, {"url": good["url"] + "\r\nX: y"},
+                       {"url": base + "/update?hostname={host}"}, {"user": ""}, {"secret": "x" * 129}, {"url": base + "/" + "x" * 200 + "{ips}"}):
+            st, r = ddns(**{**good, **change})
+            self.assertEqual(st, 400, (change, r))
         session, type(self).cookie = self.cookie, None
-        self.assertEqual(ddns(host=name, token=token)[0], 401)
+        self.assertEqual(ddns(**good)[0], 401)
         type(self).cookie = session
-        self.assertEqual(self.state()["device"]["ddns_status"], "off")
-        self.assertEqual(seen, [])
+        self.assertEqual((device()["ddns_status"], seen), ("off", []))
 
-        self.assertEqual(ddns(host=name, token=token)[0], 200)
+        self.assertEqual(ddns(**good)[0], 200)
         self.until("the first update", lambda: seen)
-        ip6 = self.state()["device"]["public_ep6"][1:].split("]")[0]
+        ip6 = device()["public_ep6"][1:].split("]")[0]
         self.assertTrue(ip6.lower().startswith("2001:db8:a:"), ip6)
-        self.assertEqual(seen, [{"hostname": name, "token": token, "ipv4": "-", "ipv6": ip6}])
-        self.until("the name to be used", lambda: self.state()["device"]["ddns_ep"] == name + ":51820")
-        self.assertNotIn(token, json.dumps(self.state()), "the token must never leave the device again")
-        self.assertNotIn(token, self.log())
+        self.assertEqual(seen[0]["path"], f"/nic/update?hostname={name}&myip={ip6}")
+        self.assertEqual(base64.b64decode(seen[0]["auth"].split()[1]).decode(), "me:" + secret)
+        self.assertTrue(seen[0]["agent"].startswith("p2ptun-ESP32/"))
+        self.until("the name to be used", lambda: device()["ddns_ep"] == name + ":51820")
+        self.assertNotIn("s3cret", json.dumps(self.state()), "the password must never leave the device again")
+        self.assertNotIn("s3cret", self.log())
 
         # The provider changes the prefix while the board stays connected.
         self.announce_prefix("2001:db8:b::")
-        self.until("the new address", lambda: self.state()["device"]["public_ep6"].lower().startswith("[2001:db8:b:"))
-        self.assertEqual(self.state()["device"]["ddns_ep"], "", "the name is not handed out while it's outdated")
+        self.until("the new address", lambda: device()["public_ep6"].lower().startswith("[2001:db8:b:"))
+        self.assertEqual(device()["ddns_ep"], "", "the name is not handed out while it's outdated")
         self.until("the second update", lambda: len(seen) > 1, 100)  # at most one a minute
-        self.assertTrue(seen[1]["ipv6"].lower().startswith("2001:db8:b:"), seen[1])
-        self.until("the name to be used", lambda: self.state()["device"]["ddns_ep"] == name + ":51820")
+        self.assertIn("myip=2001:db8:b:", seen[1]["path"].lower())
+        self.until("the name to be used", lambda: device()["ddns_ep"] == name + ":51820")
 
-        # A new name keeps the saved token. A redirect must not carry the token away.
-        FakeDynv6.status = 302
-        self.assertEqual(ddns(host="other.dynv6.net", token="")[0], 200)
-        self.until("the failure to show", lambda: "no answer" in self.state()["device"]["ddns_status"])
-        self.assertEqual([s["hostname"] for s in seen], [name, name, "other.dynv6.net"])
-        self.assertEqual((seen[2]["token"], self.state()["device"]["ddns_ep"]), (token, ""))
-        FakeDynv6.status = 401
-        self.assertEqual(ddns(host=name, token="wrong-token")[0], 200)
-        self.until("the refusal to show", lambda: "refused" in self.state()["device"]["ddns_status"])
+        # The saved password goes only where it went before.
+        self.assertEqual(ddns(**{**good, "secret": "", "url": base + "/other?x={token}&ip={ips}"})[0], 400)
+        self.assertEqual(ddns(**{**good, "secret": "", "user": "other"})[0], 400)
+        # Redirects aren't followed, and errors in a "200 OK" are noticed.
+        for status, reply, shown in ((302, "", "HTTP 302"), (200, "badauth", "badauth"), (200, "911", "trouble (911)")):
+            FakeDynDns.status, FakeDynDns.reply = status, reply
+            self.assertEqual(ddns(**{**good, "secret": ""})[0], 200)
+            self.until("the failure to show", lambda: shown in device()["ddns_status"])
+            self.assertEqual(device()["ddns_ep"], "")
+        self.assertEqual(len(seen), 5)
+        # Another service, with the token in the URL.
+        FakeDynDns.reply = "OK"
+        self.assertEqual(ddns(host=name, secret=secret, url=base + "/update?domains={label}&token={token}&ip={ipv4}&ipv6={ipv6}")[0], 200)
+        self.until("the update", lambda: len(seen) > 5)
+        q = {k: v[0] for k, v in parse_qs(urlsplit(seen[5]["path"]).query).items()}
+        self.assertEqual((q["domains"], q["token"], sorted(q), seen[5]["auth"]), ("myhome", secret, ["domains", "ipv6", "token"], None))
+        self.assertNotIn("s3cret", json.dumps(self.state()))
 
         self.assertEqual(ddns(host="")[0], 200)
-        self.assertEqual(self.state()["device"]["ddns_status"], "off")
-        self.assertEqual(ddns(host=name)[0], 400, "switching it off forgets the token")
+        self.assertEqual(device()["ddns_status"], "off")
+        self.assertEqual(ddns(**{**good, "secret": ""})[0], 400, "switching it off forgets the password")
 
     def test_5_wake_on_lan(self):
         mac = "aa:bb:cc:dd:ee:01"
@@ -318,6 +337,61 @@ class TestEmulator(unittest.TestCase):
 
     def test_8_session_expires(self):
         self.until("the session to expire", lambda: not self.peer()["up"], 240)
+
+    def test_9_change_wifi(self):
+        def wifi(ssid, password="new-password"):
+            return self.http("POST", "/api/wifi", {"ssid": ssid, "wifi_pass": password})
+
+        def mode():
+            return self.http("GET", "/api/state", timeout=5)[1]["mode"]
+
+        def login():
+            self.until("the admin page", lambda: mode() == "login", 90)
+            type(self).cookie = None
+            self.assertEqual(self.http("POST", "/api/login", {"password": PASSWORD})[0], 200)
+            return self.state()
+
+        # With a login, from the admin page
+        session, type(self).cookie = self.cookie, None
+        self.assertEqual(wifi("other")[0], 401)
+        self.assertEqual(self.http("POST", "/api/recovery-code", {})[0], 401)
+        type(self).cookie = session
+        for bad in (("", "new-password"), ("x" * 33, "new-password"), ("other", "short")):
+            self.assertEqual(wifi(*bad)[0], 400, bad)
+        code = self.http("POST", "/api/recovery-code", {})[1]
+        self.assertRegex(code["code"], r"^[a-z2-9]{12}$")
+        self.assertNotIn(code["code"], json.dumps(self.state()))
+        before = self.state()["device"]
+        self.assertEqual(wifi("other")[0], 200)
+        self.restarted()
+        after = login()
+        self.assertEqual((after["device"]["wifi_ssid"], after["device"]["wg_pub"]), ("other", before["wg_pub"]))
+
+        # A network that can't be joined: back to the previous one, by itself
+        self.assertEqual(wifi("unreachable")[0], 200)
+        self.restarted()
+        self.restarted(90)
+        after = login()
+        self.assertEqual(after["device"]["wifi_ssid"], "other")
+        self.assertTrue(any("'unreachable' could not be joined" in e["m"] for e in after["events"]), after["events"])
+
+        # Without a login, after pressing the button on the device
+        self.assertEqual(self.http("POST", "/test/button", {})[0], 200)
+        self.restarted()
+        self.until("the recovery page", lambda: mode() == "recovery")
+        self.assertIn(code["code"], self.log())  # the password of the recovery Wi-Fi
+        self.assertEqual(self.http("GET", "/api/state")[1], {"mode": "recovery", "ssid": "other", "failed": ""})
+        for path in ("/api/peers/add", "/api/peers/config", "/api/recovery-code", "/api/ddns", "/api/setup", "/api/login", "/api/invites", "/api/reboot"):
+            self.assertEqual(self.http("POST", path, {})[0], 403, path + ": nothing but the Wi-Fi settings")
+        self.assertEqual(wifi("unreachable")[0], 200)
+        self.restarted()
+        self.restarted(90)
+        self.until("the recovery page again", lambda: mode() == "recovery")
+        self.assertEqual(self.http("GET", "/api/state")[1]["failed"], "unreachable")
+        self.assertEqual(wifi("third")[0], 200)
+        self.restarted()
+        after = login()
+        self.assertEqual((after["device"]["wifi_ssid"], after["device"]["wg_pub"]), ("third", before["wg_pub"]))
 
 
 if __name__ == "__main__":

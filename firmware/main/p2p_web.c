@@ -26,9 +26,10 @@
 #include "p2p_portmap.h"
 #include "p2p_signal.h"
 #include "p2p_tunnel.h"
+#include "p2p_wifi.h"
 
 static const char *TAG = "web";
-static bool s_setup_mode;
+static p2p_web_mode_t s_mode;
 
 extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
@@ -178,7 +179,7 @@ static bool session_cookie(httpd_req_t *req, char *tok, size_t len)
 static bool authed(httpd_req_t *req)
 {
     char tok[P2P_TOKEN_HEX_LEN + 1];
-    return !s_setup_mode && session_cookie(req, tok, sizeof(tok)) && p2p_auth_session_valid(tok);
+    return s_mode == P2P_WEB_ADMIN && session_cookie(req, tok, sizeof(tok)) && p2p_auth_session_valid(tok);
 }
 
 #define REQUIRE_AUTH(req) do { if (!authed(req)) return send_error(req, "401 Unauthorized", "login required"); } while (0)
@@ -339,8 +340,14 @@ static cJSON *client_config(const p2p_peer_t *p)
 static esp_err_t h_state(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject();
-    if (s_setup_mode) {
+    if (s_mode == P2P_WEB_SETUP) {
         cJSON_AddStringToObject(o, "mode", "setup");
+        return send_json(req, "200 OK", o);
+    }
+    if (s_mode == P2P_WEB_RECOVERY) {
+        cJSON_AddStringToObject(o, "mode", "recovery");
+        cJSON_AddStringToObject(o, "ssid", p2p_config()->ssid);
+        cJSON_AddStringToObject(o, "failed", p2p_config()->new_wifi.state == P2P_WIFI_TRY_FAILED ? p2p_config()->new_wifi.ssid : "");
         return send_json(req, "200 OK", o);
     }
     if (!authed(req)) {
@@ -370,9 +377,12 @@ static esp_err_t h_state(httpd_req_t *req)
     cJSON_AddStringToObject(dev, "ep_override", p2p_config()->ep_override);
     p2p_config_lock();
     cJSON_AddStringToObject(dev, "ddns_host", p2p_config()->ddns.host);
+    cJSON_AddStringToObject(dev, "ddns_user", p2p_config()->ddns.user);
+    cJSON_AddStringToObject(dev, "ddns_url", p2p_config()->ddns.url); // {token} stands for the password
     p2p_config_unlock();
     p2p_ddns_status(buf, sizeof(buf));
     cJSON_AddStringToObject(dev, "ddns_status", buf);
+    cJSON_AddStringToObject(dev, "wifi_ssid", p2p_config()->ssid);
     cJSON_AddStringToObject(dev, "ddns_ep", p2p_ddns_endpoint(buf, sizeof(buf)) ? buf : "");
     cJSON_AddStringToObject(dev, "relays_saved", p2p_config()->relays);
     if (p2p_signal_relays_json(buf, sizeof(buf))) {
@@ -431,9 +441,55 @@ static esp_err_t h_state(httpd_req_t *req)
 // ---------------------------------------------------------------------------
 // setup + auth
 // ---------------------------------------------------------------------------
+static const char *wifi_error(const char *ssid, const char *pass)
+{
+    if (!ssid || !*ssid || strlen(ssid) > 32) return "Wi-Fi name must be 1-32 characters";
+    if (!pass || (*pass && (strlen(pass) < 8 || strlen(pass) > 63))) return "Wi-Fi password must be empty or 8-63 characters";
+    return NULL;
+}
+
+// {"ssid":..., "wifi_pass":...}: tried after a restart, and dropped again if they don't work.
+static esp_err_t h_wifi(httpd_req_t *req)
+{
+    if (s_mode != P2P_WEB_RECOVERY) {
+        REQUIRE_AUTH(req);
+    }
+    cJSON *j = read_json(req);
+    const char *ssid = j ? jstr(j, "ssid") : NULL, *pass = j ? jstr(j, "wifi_pass") : NULL, *err = wifi_error(ssid, pass);
+    if (err) {
+        cJSON_Delete(j);
+        return send_error(req, "400 Bad Request", err);
+    }
+    p2p_new_wifi_t w = {.state = P2P_WIFI_TRY_NEXT, .recovery = s_mode == P2P_WEB_RECOVERY};
+    strlcpy(w.ssid, ssid, sizeof(w.ssid));
+    strlcpy(w.pass, pass, sizeof(w.pass));
+    cJSON_Delete(j);
+    if (p2p_config_save_new_wifi(&w) != ESP_OK) {
+        return send_error(req, "500 Internal Server Error", "saving failed");
+    }
+    p2p_event("new Wi-Fi settings for '%s', rebooting to try them", w.ssid);
+    schedule_restart();
+    return send_ok(req);
+}
+
+// Name and password of the recovery Wi-Fi, to be written down. Not part of /api/state, which is polled.
+static esp_err_t h_recovery_code(httpd_req_t *req)
+{
+    REQUIRE_AUTH(req);
+    cJSON *j = read_json(req); // JSON content type: CSRF
+    if (!j) return send_error(req, "400 Bad Request", "expected JSON body");
+    cJSON_Delete(j);
+    char ssid[33];
+    p2p_wifi_setup_ssid(ssid);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "ssid", ssid);
+    cJSON_AddStringToObject(o, "code", p2p_config()->setup_code);
+    return send_json(req, "200 OK", o);
+}
+
 static esp_err_t h_setup(httpd_req_t *req)
 {
-    if (!s_setup_mode) {
+    if (s_mode != P2P_WEB_SETUP) {
         return send_error(req, "403 Forbidden", "already configured (factory reset to redo setup)");
     }
     cJSON *j = read_json(req);
@@ -442,8 +498,7 @@ static esp_err_t h_setup(httpd_req_t *req)
     }
     const char *ssid = jstr(j, "ssid"), *wpass = jstr(j, "wifi_pass"), *apass = jstr(j, "admin_pass");
     const char *err = NULL;
-    if (!ssid || !*ssid || strlen(ssid) > 32) err = "Wi-Fi name must be 1-32 characters";
-    else if (!wpass || (strlen(wpass) > 0 && (strlen(wpass) < 8 || strlen(wpass) > 63))) err = "Wi-Fi password must be empty or 8-63 characters";
+    if ((err = wifi_error(ssid, wpass))) {}
     else if (!apass || strlen(apass) < 10 || strlen(apass) > 128) err = "Admin password must be 10-128 characters";
     if (err) {
         cJSON_Delete(j);
@@ -464,7 +519,7 @@ static esp_err_t h_setup(httpd_req_t *req)
 
 static esp_err_t h_login(httpd_req_t *req)
 {
-    if (s_setup_mode) {
+    if (s_mode != P2P_WEB_ADMIN) {
         return send_error(req, "403 Forbidden", "setup required");
     }
     cJSON *j = read_json(req);
@@ -853,29 +908,40 @@ static esp_err_t h_endpoint(httpd_req_t *req)
     return r;
 }
 
-// {"host": "myhome.dynv6.net", "token": "..."}. Empty host: off, and the token is forgotten. Empty token: keep the
-// saved one. The token is never sent back.
+static bool copy_field(const cJSON *j, const char *key, char *out, size_t len)
+{
+    const char *v = jstr(j, key);
+    return !v || strlcpy(out, v, len) < len;
+}
+
+// {"host":..., "url":..., "user":..., "secret":...}, see p2p_ddns_core.h. Empty host: off, and everything is forgotten.
+// The secret is never sent back. Without one the saved secret stays, but only for the same URL and user: a new
+// URL must not be able to extract it.
 static esp_err_t h_ddns(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
     cJSON *j = read_json(req);
-    const char *host = j ? jstr(j, "host") : NULL, *token = j ? jstr(j, "token") : NULL, *err = NULL;
     p2p_ddns_cfg_t c = {0};
-    if (!host) {
-        err = "expected {\"host\":..., \"token\":...}";
-    } else if (*host) {
-        if (!p2p_ddns_valid_host(host)) {
-            err = "the name must look like myhome.dynv6.net (lower case)";
-        } else if (token && *token) {
-            if (p2p_ddns_valid_token(token)) strlcpy(c.token, token, sizeof(c.token));
-            else err = "that is not a dynv6 token (8-64 letters, digits, - and _)";
-        } else {
-            p2p_config_lock();
-            strlcpy(c.token, p2p_config()->ddns.token, sizeof(c.token));
-            p2p_config_unlock();
-            if (!c.token[0]) err = "enter the token from your dynv6 account";
+    const char *err = NULL;
+    if (!j || !jstr(j, "host")) {
+        err = "expected {\"host\":..., \"url\":..., \"user\":..., \"secret\":...}";
+    } else if (!copy_field(j, "host", c.host, sizeof(c.host)) || !copy_field(j, "url", c.url, sizeof(c.url)) ||
+               !copy_field(j, "user", c.user, sizeof(c.user)) || !copy_field(j, "secret", c.secret, sizeof(c.secret))) {
+        err = "too long: name 63, URL 200, user 64, password 128 characters";
+    } else if (!c.host[0]) {
+        memset(&c, 0, sizeof(c));
+    } else {
+        p2p_config_lock();
+        const p2p_ddns_cfg_t *old = &p2p_config()->ddns;
+        if (!c.secret[0] && !strcmp(c.url, old->url) && !strcmp(c.user, old->user)) {
+            strlcpy(c.secret, old->secret, sizeof(c.secret));
         }
-        if (!err) strlcpy(c.host, host, sizeof(c.host));
+        p2p_config_unlock();
+#if CONFIG_P2PTUN_EMULATOR
+        err = p2p_ddns_check(&c, true);
+#else
+        err = p2p_ddns_check(&c, false);
+#endif
     }
     cJSON_Delete(j);
     esp_err_t e = ESP_OK, r;
@@ -946,7 +1012,11 @@ static esp_err_t h_guard(httpd_req_t *req)
         send_error(req, "413 Content Too Large", "request too large");
         return ESP_FAIL; // closes the connection instead of reading the rest
     }
-    if (!s_setup_mode && p2p_config()->ui_tunnel_only && !from_tunnel(req)) {
+    if (s_mode == P2P_WEB_RECOVERY && strcmp(req->uri, "/") && strcmp(req->uri, "/api/state") && strcmp(req->uri, "/api/wifi") &&
+        strcmp(req->uri, "/qr.js")) {
+        return send_error(req, "403 Forbidden", "only the Wi-Fi settings can be changed now");
+    }
+    if (s_mode == P2P_WEB_ADMIN && p2p_config()->ui_tunnel_only && !from_tunnel(req)) {
         return send_error(req, "403 Forbidden", "the admin UI is only reachable through the p2ptun tunnel");
     }
     return ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
@@ -1060,11 +1130,21 @@ static esp_err_t h_wol(httpd_req_t *req)
     return send_ok(req);
 }
 
-esp_err_t p2p_web_start(bool setup_mode)
+#if CONFIG_P2PTUN_EMULATOR
+// QEMU has no button to press.
+static esp_err_t h_press_button(httpd_req_t *req)
 {
-    s_setup_mode = setup_mode;
+    p2p_config_request_recovery();
+    schedule_restart();
+    return send_ok(req);
+}
+#endif
+
+esp_err_t p2p_web_start(p2p_web_mode_t mode)
+{
+    s_mode = mode;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 28;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 5;
@@ -1079,6 +1159,8 @@ esp_err_t p2p_web_start(bool setup_mode)
         {"/", HTTP_GET, h_index},
         {"/api/state", HTTP_GET, h_state},
         {"/api/setup", HTTP_POST, h_setup},
+        {"/api/wifi", HTTP_POST, h_wifi},
+        {"/api/recovery-code", HTTP_POST, h_recovery_code},
         {"/api/login", HTTP_POST, h_login},
         {"/api/logout", HTTP_POST, h_logout},
         {"/api/password", HTTP_POST, h_password},
@@ -1098,11 +1180,14 @@ esp_err_t p2p_web_start(bool setup_mode)
         {"/api/uilock", HTTP_POST, h_ui_lock},
         {"/api/wol", HTTP_POST, h_wol},
         {"/api/reboot", HTTP_POST, h_reboot},
+#if CONFIG_P2PTUN_EMULATOR
+        {"/test/button", HTTP_POST, h_press_button},
+#endif
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
         httpd_uri_t u = {.uri = routes[i].uri, .method = routes[i].m, .handler = h_guard, .user_ctx = (void *)routes[i].h};
         httpd_register_uri_handler(srv, &u);
     }
-    ESP_LOGI(TAG, "web UI started (%s mode)", setup_mode ? "setup" : "admin");
+    ESP_LOGI(TAG, "web UI started (%s mode)", mode == P2P_WEB_SETUP ? "setup" : mode == P2P_WEB_RECOVERY ? "Wi-Fi recovery" : "admin");
     return ESP_OK;
 }
