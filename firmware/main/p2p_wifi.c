@@ -47,7 +47,11 @@ void p2p_wifi_gen_setup_password(char out[13])
 // ---------------------------------------------------------------------------
 #include "esp_eth.h"
 
-static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data) { xEventGroupSetBits(s_events, GOT_IP); }
+static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    esp_netif_create_ip6_linklocal(arg);
+    xEventGroupSetBits(s_events, GOT_IP);
+}
 
 static esp_err_t start_ethernet(void)
 {
@@ -63,7 +67,7 @@ static esp_err_t start_ethernet(void)
     esp_eth_handle_t h = NULL;
     ESP_ERROR_CHECK(esp_eth_driver_install(&eth, &h));
     ESP_ERROR_CHECK(esp_netif_attach(n, esp_eth_new_netif_glue(h)));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_ip, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_ip, n));
     ESP_LOGW(TAG, "emulator build: Ethernet instead of Wi-Fi");
     return esp_eth_start(h);
 }

@@ -86,6 +86,9 @@ esp_err_t p2p_config_load(void)
     get_str(h, "relays", s_cfg.relays, sizeof(s_cfg.relays));
     get_str(h, "ep_override", s_cfg.ep_override, sizeof(s_cfg.ep_override));
     get_str(h, "webclient", s_cfg.web_client, sizeof(s_cfg.web_client));
+    if (get_blob(h, "ddns", &s_cfg.ddns, sizeof(s_cfg.ddns)) != ESP_OK) {
+        memset(&s_cfg.ddns, 0, sizeof(s_cfg.ddns));
+    }
     uint8_t lock = 0;
     s_cfg.ui_tunnel_only = nvs_get_u8(h, "ui_lock", &lock) == ESP_OK && lock == 1;
     if (get_blob(h, "wol", s_cfg.wol, sizeof(s_cfg.wol)) != ESP_OK) {
@@ -179,6 +182,17 @@ esp_err_t p2p_config_save_ep_override(const char *ep)
     strlcpy(copy, s_cfg.ep_override, sizeof(copy));
     p2p_config_unlock();
     return commit("ep_override", NULL, 0, copy);
+}
+
+esp_err_t p2p_config_save_ddns(const p2p_ddns_cfg_t *ddns)
+{
+    esp_err_t err = commit("ddns", ddns, sizeof(*ddns), NULL);
+    if (err == ESP_OK) {
+        p2p_config_lock();
+        s_cfg.ddns = *ddns;
+        p2p_config_unlock();
+    }
+    return err;
 }
 
 esp_err_t p2p_config_save_web_client(const char *url)

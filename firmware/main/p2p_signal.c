@@ -16,6 +16,7 @@
 
 #include "p2p_config.h"
 #include "p2p_crypto.h"
+#include "p2p_ddns.h"
 #include "p2p_events.h"
 #include "p2p_invites.h"
 #include "p2p_portmap.h"
@@ -247,11 +248,15 @@ static void handle_knock(const p2p_peer_t *peer, peer_state_t *ps, const cJSON *
     ps->last_ts = t;
 
     char my_ep[80] = "", my_lan_ep[24] = "", stun_ep[24] = "", my_ep6[P2P_EP6_LEN] = "";
+    char my_name[P2P_DDNS_HOST_LEN + 6] = "";
     const char *via = "";
     p2p_reach_endpoint(my_ep, sizeof(my_ep), &via);
     p2p_tunnel_lan_endpoint(my_lan_ep, sizeof(my_lan_ep));
     bool have_stun = p2p_tunnel_public_endpoint(stun_ep, sizeof(stun_ep));
     p2p_tunnel_public_endpoint6(my_ep6, sizeof(my_ep6));
+    if (!p2p_ddns_endpoint(my_name, sizeof(my_name))) {
+        my_name[0] = '\0';
+    }
 
     // "ep" is optional: desktop clients send the public endpoint of their WireGuard port and we
     // punch towards it; browser/phone clients can't know it and rely on the device being reachable.
@@ -296,8 +301,8 @@ static void handle_knock(const p2p_peer_t *peer, peer_state_t *ps, const cJSON *
     }
     char pt[480];
     snprintf(pt, sizeof(pt),
-             "{\"v\":%d,\"t\":\"ack\",\"ts\":%lld,\"n\":\"%s\",\"ep\":\"%s\",\"via\":\"%s\",\"lan\":\"%s\",\"pub_ip\":\"%s\",\"ep6\":\"%s\"}",
-             PROTO_VERSION, (long long)now, nonce->valuestring, my_ep, via, my_lan_ep, pub_ip, my_ep6);
+             "{\"v\":%d,\"t\":\"ack\",\"ts\":%lld,\"n\":\"%s\",\"ep\":\"%s\",\"via\":\"%s\",\"lan\":\"%s\",\"pub_ip\":\"%s\",\"ep6\":\"%s\",\"name\":\"%s\"}",
+             PROTO_VERSION, (long long)now, nonce->valuestring, my_ep, via, my_lan_ep, pub_ip, my_ep6, my_name);
     char content[704];
     if (p2p_envelope_seal(ps->key, (const uint8_t *)pt, strlen(pt), content, sizeof(content)) != 0) {
         return;

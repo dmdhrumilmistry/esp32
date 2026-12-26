@@ -29,13 +29,14 @@ button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 button.danger{color:var(--bad)}
 button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
-.hide{display:none}
+.hide{display:none!important}
 .pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
 .pill.ok{color:var(--ok);border-color:var(--ok)}.pill.warn{color:var(--warn);border-color:var(--warn)}
 .msg{margin-top:8px;font-size:13px}.err{color:var(--bad)}.good{color:var(--ok)}
 .note{border-left:3px solid var(--warn);padding:6px 10px;margin:10px 0;font-size:14px;background:var(--code);border-radius:4px}
 #log{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--mute);white-space:pre-wrap;margin-top:10px}
 details{border-top:1px solid var(--line);padding:8px 0}details summary{cursor:pointer;font-weight:500}
+#setup{border:0;padding:0;margin-bottom:16px}#setup>summary{color:var(--mute);margin-bottom:10px}#r-config{border:0}
 ol{padding-left:20px;margin:6px 0}code{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 .qr{margin-top:14px}.qr p{margin:0}
 .qr svg{display:block;width:100%;max-width:320px;height:auto;aspect-ratio:1/1;margin:8px 0}
@@ -61,6 +62,8 @@ ol{padding-left:20px;margin:6px 0}code{font-family:ui-monospace,Menlo,monospace;
     <div class="msg" id="m-pair"></div>
   </section>
 
+  <details id="setup" open>
+  <summary>Setup</summary>
   <section class="card">
     <h2><span class="step">1</span>Your key</h2>
     <div id="key-none">
@@ -95,14 +98,18 @@ ol{padding-left:20px;margin:6px 0}code{font-family:ui-monospace,Menlo,monospace;
       <div class="row"><button id="dev-change">Change</button></div>
     </div>
   </section>
+  </details>
 
-  <section class="card">
-    <h2><span class="step">3</span>Connect</h2>
+  <section class="card" id="connect-card">
+    <h2><span class="step" id="step3">3</span>Connect</h2>
     <div id="unlock-row" class="hide"><label>Passphrase</label><input id="unlock-pass" type="password" autocomplete="current-password"></div>
-    <div class="row"><button id="go" class="primary">Get WireGuard config</button></div>
+    <div class="row"><button id="go" class="primary">Connect</button></div>
     <div id="log"></div>
     <div class="msg" id="m-go"></div>
     <div id="result" class="hide">
+      <p id="r-same" class="note hide" style="border-color:var(--ok)"><b>Nothing to import.</b> Turn WireGuard on. If it's already on, turn it off and on again.</p>
+      <p id="r-new" class="note hide"></p>
+      <details id="r-config"><summary>WireGuard config</summary>
       <div class="row"><span class="k">Endpoint</span><span class="mono" id="r-ep"></span><span id="r-via" class="pill"></span></div>
       <div id="r-notes"></div>
       <label>WireGuard config (contains your private key: don't share it)</label>
@@ -120,7 +127,8 @@ ol{padding-left:20px;margin:6px 0}code{font-family:ui-monospace,Menlo,monospace;
         <details><summary>macOS</summary><ol><li>Install <b>WireGuard</b> from the Mac App Store.</li><li>Download the config, then <b>Import Tunnel(s) from File</b> → <b>Activate</b>.</li></ol></details>
         <details><summary>Linux</summary><ol><li><code>sudo cp p2ptun.conf /etc/wireguard/ &amp;&amp; sudo wg-quick up p2ptun</code></li><li>Or use <code>client/p2ptun.py up</code>, which also hole-punches when the device has no router mapping.</li></ol></details>
       </div>
-      <p class="sub" style="margin-top:10px">The config stays valid until the device's public address changes. If it stops connecting, come back and get a fresh one.</p>
+      <p class="sub" style="margin-top:10px" id="r-life"></p>
+      </details>
     </div>
   </section>
   <p class="sub">Open-source: firmware, protocol and this page live in the p2ptun repository. Your key never leaves this browser. The page sends only encrypted pairing/knock messages to the relays in your device config, plus a WebRTC STUN request to stun.l.google.com / stun.cloudflare.com to learn this network's public IP (which those servers therefore see).</p>

@@ -18,6 +18,7 @@
 
 #include "p2p_config.h"
 #include "p2p_crypto.h"
+#include "p2p_ddns.h"
 #include "p2p_events.h"
 #include "p2p_invites.h"
 #include "p2p_portmap.h"
@@ -145,6 +146,9 @@ void app_main(void)
     ESP_ERROR_CHECK(p2p_portmap_start());
     xTaskCreate(expiry_task, "expiry", 3072, NULL, 3, NULL);
     ESP_ERROR_CHECK(p2p_signal_start());
+    if (p2p_ddns_apply() != ESP_OK) {
+        ESP_LOGE(TAG, "not enough memory to keep the DNS name up to date");
+    }
     ESP_ERROR_CHECK(p2p_web_start(false));
 
     // Find the device on the LAN as http://p2ptun.local (best effort).

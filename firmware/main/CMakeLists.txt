@@ -10,6 +10,8 @@ idf_component_register(
          "p2p_invites.c"
          "p2p_wol.c"
          "p2p_ip6.c"
+         "p2p_ddns_core.c"
+         "p2p_ddns.c"
          "p2p_tunnel.c"
          "p2p_signal.c"
          "p2p_guess.c"
@@ -18,5 +20,5 @@ idf_component_register(
          "p2p_wifi.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "www/index.html" "../../web/qr.js"
-    REQUIRES esp_wireguard esp_eth esp_wifi esp_netif esp_event esp_http_server esp_timer
+    REQUIRES esp_wireguard esp_eth esp_wifi esp_netif esp_event esp_http_server esp_http_client esp_timer
              nvs_flash mbedtls lwip json driver esp-tls bootloader_support)
