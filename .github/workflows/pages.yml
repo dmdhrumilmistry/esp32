@@ -1,4 +1,4 @@
-# Publishes the browser client (web/) to GitHub Pages.
+# Publishes the browser client (web/) and the user guide (web/docs/) to GitHub Pages.
 # One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
 name: web-client
 

@@ -106,9 +106,11 @@ Known limits, by design (keeping it simple):
   and IoT, but not for bulk transfer.
 * The admin UI is plain HTTP. Reach it over the tunnel (`http://10.77.0.1/`, encrypted by
   WireGuard) or from a trusted LAN.
-* IPv4 only.
+* Only IPv4 addresses on the LAN can be reached. The tunnel itself can run over IPv6.
 
 ## Quick start
+
+**Step by step, with requirements, updates, resets and troubleshooting: [the guide](https://dmdhrumilmistry.github.io/esp32/docs/).**
 
 ### 1. Flash the ESP32
 
@@ -175,9 +177,9 @@ A device installed before this feature existed gets its recovery code when it is
 
 ### 3. Connect a phone or any computer (one scan)
 
-The browser client must be hosted somewhere. Enable GitHub Pages for this repo (*Settings → Pages →
-Source: GitHub Actions*; the `web-client` workflow publishes `web/`), or host `web/` anywhere and set
-its URL in the device UI under *Settings → Browser client URL*.
+Invite links open the browser client at <https://dmdhrumilmistry.github.io/esp32/>. To host your own, fork this repo and
+enable GitHub Pages (*Settings → Pages → Source: GitHub Actions*; the `web-client` workflow publishes `web/`), or host
+`web/` anywhere. Then set its URL in the device UI under *Settings → Browser client URL*.
 
 1. In the **device** web UI: **Invite a device** → name it (optionally restrict access / set an
    expiry) → **Create invite**. A QR code appears.
@@ -251,6 +253,7 @@ firmware/                      ESP-IDF project
 installer/                     Rust installer for Windows, macOS and Linux
 client/p2ptun.py               desktop CLI client (genkey / join / up / resolve)
 web/                           browser client for any OS: index.html, app.js, p2ptun-proto.js (no deps)
+web/docs/                      user guide, published next to the client on GitHub Pages
 docs/PROTOCOL.md               wire protocol and design
 docs/design/                   design notes for larger changes
 tests/                         C / Python / JS interop, libsecp256k1, UPnP fixtures, end-to-end rendezvous

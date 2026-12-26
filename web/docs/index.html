@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- No scripts at all: this page shares its origin with the client, which keeps keys in the browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="What you need, how to install and set up p2ptun on an ESP32, and how to update, change the Wi-Fi or reset it.">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<title>p2ptun guide: requirements, setup, reset</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mute:#5b6472;--line:#e4e7ec;--acc:#2563eb;--ok:#16a34a;--bad:#dc2626;--warn:#b45309;--code:#f1f3f6}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#e6e8eb;--mute:#98a2b3;--line:#2a2f3a;--acc:#60a5fa;--ok:#22c55e;--bad:#f87171;--warn:#fbbf24;--code:#11141a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.page{max-width:1040px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:32px;grid-template-columns:minmax(0,1fr)}
+header{grid-column:1/-1}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px}
+h2{font-size:22px;line-height:1.3;margin:48px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:28px 0 8px}
+p,ul,ol,table,pre,details{margin:0 0 14px}
+li{margin:4px 0}ul,ol{padding-left:22px}
+a{color:var(--acc)}
+.lead{color:var(--mute);max-width:64ch;margin:0}
+nav{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:15px;align-self:start}
+nav b{display:block;margin-bottom:4px}
+nav ol{margin:0;padding-left:20px;columns:2;column-gap:28px}
+nav a{text-decoration:none}nav a:hover{text-decoration:underline}
+main>section:first-child h2{margin-top:0;padding-top:0;border-top:0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+code{background:var(--code);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;line-height:1.5}
+pre code{background:none;padding:0;overflow-wrap:normal}
+.scroll{overflow-x:auto;margin:0 0 14px}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:0}
+th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-size:13px;font-weight:600}
+details{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:var(--card)}
+summary{cursor:pointer;font-weight:600}
+details[open] summary{margin-bottom:8px}details>:last-child{margin-bottom:0}
+.note{margin:0 0 14px;border-left:3px solid var(--warn);background:var(--code);border-radius:4px;padding:10px 14px}
+.note.bad{border-color:var(--bad)}.note.ok{border-color:var(--ok)}
+.note>:last-child{margin-bottom:0}
+@media (min-width:900px){
+  .page{grid-template-columns:230px minmax(0,1fr);gap:40px}
+  nav{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+  nav ol{columns:1}
+}
+@media print{nav{display:none}.page{display:block}}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>p2ptun guide</h1>
+  <p class="lead">Reach your home network from anywhere through an ESP32. This page covers what you need, how to install and set it up, and how to update, change or reset it later. <a href="../">Open the client page</a> or see the <a href="https://github.com/dmdhrumilmistry/esp32">source code</a>.</p>
+</header>
+
+<nav aria-label="Contents">
+  <b>Contents</b>
+  <ol>
+    <li><a href="#requirements">What you need</a></li>
+    <li><a href="#install">Install the firmware</a></li>
+    <li><a href="#setup">First-time setup</a></li>
+    <li><a href="#connect">Connect a phone or computer</a></li>
+    <li><a href="#name">Fixed name</a></li>
+    <li><a href="#access">Manage access</a></li>
+    <li><a href="#update">Update</a></li>
+    <li><a href="#wifi">Change the Wi-Fi</a></li>
+    <li><a href="#reset">Restart and reset</a></li>
+    <li><a href="#trouble">Troubleshooting</a></li>
+    <li><a href="#remove">Remove it</a></li>
+    <li><a href="#others">Sentinel, Gatekeeper, Sniffer</a></li>
+  </ol>
+</nav>
+
+<main>
+<section id="requirements">
+<h2>What you need</h2>
+<h3>Hardware</h3>
+<ul>
+  <li><b>A board with an ESP32 or ESP32-S3</b> and at least 4 MB of flash. Other chips, such as the ESP32-C3 or S2, aren't supported.</li>
+  <li><b>A BOOT button</b> on the board. Most have one. It is used to change the Wi-Fi and to reset.</li>
+  <li><b>A USB cable that carries data</b>, for the installation. Some cables only charge.</li>
+  <li><b>A USB charger</b> for everyday use. After the installation the board doesn't need a computer.</li>
+</ul>
+<h3>Home network</h3>
+<ul>
+  <li><b>2.4 GHz Wi-Fi</b> with a WPA2 password. The board can't see 5 GHz networks. Networks that ask for a user name or open a login page don't work.</li>
+  <li><b>A way in from outside.</b> It depends on your internet connection:</li>
+</ul>
+<div class="scroll"><table>
+  <tr><th>Your connection</th><th>What to do</th></tr>
+  <tr><td>Public IPv4 address, router with UPnP or NAT-PMP</td><td>Nothing. The board opens the port by itself.</td></tr>
+  <tr><td>Public IPv4 address, no UPnP</td><td>Forward one port on the router. See <a href="#forward">Forward the port yourself</a>.</td></tr>
+  <tr><td>IPv6 at home</td><td>Nothing, but the phone's network needs IPv6 too. Many mobile networks have it.</td></tr>
+  <tr><td>Only shared IPv4 (carrier-grade NAT), no IPv6</td><td>Phones usually can't connect. A Linux, Windows or macOS computer often can, with the <a href="#python">Python client</a>.</td></tr>
+</table></div>
+<p>You don't have to know this in advance. After the setup, the board shows it under <b class="ui">Reachability</b>.</p>
+<h3>On the phone or computer that connects</h3>
+<ul>
+  <li>The free <a href="https://www.wireguard.com/install/">WireGuard</a> app (Android, iOS, Windows, macOS, Linux).</li>
+  <li>A current browser.</li>
+</ul>
+<h3>Good to know before you start</h3>
+<ul>
+  <li>Up to 8 phones and computers can have access.</li>
+  <li>Expect a few Mbit/s: good for web pages, SSH, remote desktop and smart home devices, not for large files.</li>
+  <li>Install it only in networks that you own or are allowed to give access to.</li>
+</ul>
+</section>
+
+<section id="install">
+<h2>Install the firmware</h2>
+<h3>With the installer</h3>
+<ol>
+  <li>Connect the board to the computer by USB. If it has two USB ports, use the one for programming (<code>PROG</code> on the Edgehax S3-PRO).</li>
+  <li>Download the installer for your system from the <a href="https://github.com/dmdhrumilmistry/esp32/releases/latest">latest release</a> and run it.
+    <details><summary>Windows</summary>
+      <p>Download <code>esp32-installer-windows-x64.exe</code> and open it. The file isn't signed, so Windows may show a warning. To check the file first, compare this with the line in <code>SHA256SUMS</code> from the same release:</p>
+      <pre><code>Get-FileHash .\esp32-installer-windows-x64.exe</code></pre>
+    </details>
+    <details><summary>macOS</summary>
+      <p>In Terminal. For an Intel Mac, write <code>macos-x64</code> instead of <code>macos-arm64</code>.</p>
+      <pre><code>curl -fLO https://github.com/dmdhrumilmistry/esp32/releases/latest/download/esp32-installer-macos-arm64
+chmod +x esp32-installer-macos-arm64
+./esp32-installer-macos-arm64</code></pre>
+    </details>
+    <details><summary>Linux</summary>
+      <p>For ARM64, write <code>linux-arm64</code> instead of <code>linux-x64</code>.</p>
+      <pre><code>curl -fLO https://github.com/dmdhrumilmistry/esp32/releases/latest/download/esp32-installer-linux-x64
+chmod +x esp32-installer-linux-x64
+./esp32-installer-linux-x64</code></pre>
+      <p>If permission is denied, run <code>sudo usermod -aG dialout $USER</code> (on Arch: <code>uucp</code>), then log out and in again.</p>
+    </details>
+  </li>
+  <li>Choose <b>p2ptun</b>, then your board, then <b>First installation</b>. This erases everything that was saved on the board.</li>
+  <li>When it's done, it shows the name and password of the setup Wi-Fi. <b>Write the password down</b>: it is also your recovery code.</li>
+</ol>
+<p class="note">If the page lists no release yet, there is nothing to download. Build from source instead.</p>
+
+<h3>From source</h3>
+<p>You need Git and <a href="https://docs.espressif.com/projects/esp-idf/en/v5.3.2/esp32/get-started/">ESP-IDF</a>. The project is built and tested with version 5.3.2. In a terminal where ESP-IDF is active:</p>
+<pre><code>git clone https://github.com/dmdhrumilmistry/esp32
+cd esp32/firmware
+idf.py set-target esp32s3        # or esp32
+idf.py erase-flash flash monitor</code></pre>
+<p><code>erase-flash</code> erases saved settings. The monitor then shows the setup Wi-Fi and its password. Close it with <code>Ctrl+]</code>.</p>
+</section>
+
+<section id="setup">
+<h2>First-time setup</h2>
+<ol>
+  <li>On a phone or computer, join the Wi-Fi <code>p2ptun-setup-xxxx</code> with the password from the installer. If the phone says that this Wi-Fi has no internet, stay connected.</li>
+  <li>Open <code>http://192.168.4.1/</code>.</li>
+  <li>Enter the name and password of your home Wi-Fi, and choose an <b class="ui">Admin password</b> with at least 10 characters. You can't recover it later, so save it in a password manager.</li>
+  <li>Press <b class="ui">Save &amp; reboot</b>. The board joins your home Wi-Fi, and the setup Wi-Fi disappears.</li>
+  <li>Join your home Wi-Fi again, open <code>http://p2ptun.local/</code> and log in. If the name doesn't open, use the board's IP address from your router's device list.</li>
+</ol>
+<p>Look at <b class="ui">Reachability</b>. "Directly reachable" means that every phone and computer can connect. Otherwise it says what works and what you can change.</p>
+<p class="note">The setup Wi-Fi is gone, but <code>p2ptun.local</code> doesn't open? The home Wi-Fi password may have a typo. <a href="#wifi-button">Press BOOT three times</a> to enter it again.</p>
+
+<h3 id="forward">Forward the port yourself</h3>
+<p>Only if you have a public IPv4 address and the router has no UPnP or NAT-PMP.</p>
+<ol>
+  <li>In the router, give the board a fixed address.</li>
+  <li>Forward <b>UDP</b> port <code>51820</code> to that address, port <code>51820</code>.</li>
+  <li>In the board's settings, enter your public address or DNS name with the port under <b class="ui">Public endpoint override</b>, for example <code>vpn.example.com:51820</code>.</li>
+</ol>
+<p>Leave this field empty otherwise. It turns off connecting over IPv6.</p>
+</section>
+
+<section id="connect">
+<h2>Connect a phone or computer</h2>
+<p>If you want a <a href="#name">fixed name</a>, set it up first. Then you never have to repeat step 4.</p>
+<ol>
+  <li>Install the WireGuard app on the phone or computer.</li>
+  <li>In the board's page, under <b class="ui">Invite a device</b>, enter a name and press <b class="ui">Create invite</b>. The invite works once and for 15 minutes.</li>
+  <li>Scan the QR code with the phone's camera, or open the link on the computer. Press <b class="ui">Pair</b>.</li>
+  <li>Press <b class="ui">Connect</b>, then <b class="ui">Download p2ptun.conf</b>, and import that file in the WireGuard app. The page shows the steps for each system.</li>
+  <li>Turn the tunnel on in WireGuard. To test it from outside, turn off Wi-Fi on the phone and open <code>http://10.77.0.1/</code>. That's the board's page, through the tunnel.</li>
+</ol>
+<p>You can now open every device at home by its normal IP address, such as <code>http://192.168.1.20/</code>. Names like <code>printer.local</code> don't work through the tunnel.</p>
+<p>Add the client page to the home screen. If the tunnel doesn't connect on some network, turn WireGuard on, open the page and press <b class="ui">Connect</b>. The board then opens the router's firewall for you, and the page says whether you have to import anything.</p>
+<p class="note bad"><b>Keep <code>p2ptun.conf</code> and its QR code private.</b> They contain the key of that phone or computer. Make a separate invite for each one, so you can block them separately.</p>
+
+<h3 id="python">Python client</h3>
+<p>For Linux, and for computers whose network lets nothing in. It needs Python 3 and, for <code>up</code>, WireGuard's tools.</p>
+<pre><code>cd esp32/client
+pip install -r requirements.txt
+python3 p2ptun.py pair '&lt;invite link&gt;'
+sudo python3 p2ptun.py up                       # Linux: connects and stays connected
+python3 p2ptun.py resolve --away -o p2ptun.conf # Windows, macOS: a file for the WireGuard app</code></pre>
+</section>
+
+<section id="name">
+<h2>Fixed name</h2>
+<p>Most providers change your home address from time to time. Without a fixed name, every phone then has to import a new config. With one, turning WireGuard off and on is enough.</p>
+<ol>
+  <li>Create an account at a dynamic DNS service and choose a name. <a href="https://desec.io">deSEC</a>, <a href="https://dynv6.com">dynv6</a>, <a href="https://www.duckdns.org">DuckDNS</a>, <a href="https://www.dynu.com">Dynu</a> and <a href="https://www.noip.com">No-IP</a> are prepared in the settings. If you connect over IPv6, the service must support IPv6 (AAAA records).</li>
+  <li>In the board's settings, under <b class="ui">Fixed name</b>, choose the service. Enter the name and the password or token, and press <b class="ui">Save name</b>.</li>
+  <li>Wait until the status says "up to date".</li>
+  <li>On phones and computers that are already set up, press <b class="ui">Connect</b> on the client page and import the new config, one last time.</li>
+</ol>
+<details><summary>Another service</summary>
+  <p>Choose <b class="ui">Another service</b> and enter its update URL. Most services use the DynDNS2 protocol:</p>
+  <pre><code>https://&lt;server&gt;/nic/update?hostname={host}&amp;myip={ips}</code></pre>
+  <p>The board fills in <code>{host}</code>, <code>{label}</code> (the first part of the name), <code>{token}</code>, <code>{ipv4}</code>, <code>{ipv6}</code> and <code>{ips}</code> (both addresses).</p>
+</details>
+<p>Anyone who knows the name can look up your home address. That alone doesn't let them in.</p>
+</section>
+
+<section id="access">
+<h2>Manage access</h2>
+<div class="scroll"><table>
+  <tr><th>To...</th><th>do this in the board's page</th></tr>
+  <tr><td>Lock out a lost phone</td><td>Under <b class="ui">Peers</b>, press <b class="ui">Block</b> or <b class="ui">Delete</b>. It is cut off at once.</td></tr>
+  <tr><td>Give a guest limited time</td><td>Choose <b class="ui">Access expires</b> when you create the invite.</td></tr>
+  <tr><td>Allow only some devices</td><td>Fill in <b class="ui">Allowed destinations</b>. See the examples below.</td></tr>
+  <tr><td>Wake a computer</td><td>Add it once under <b class="ui">Wake-on-LAN</b>.</td></tr>
+  <tr><td>Hide the page from your home network</td><td>Open it through the tunnel (<code>http://10.77.0.1/</code>) and turn on <b class="ui">Only through the tunnel</b>. If you then lose every tunnel, only a <a href="#factory">factory reset</a> helps.</td></tr>
+  <tr><td>Change the admin password</td><td><b class="ui">Change password</b> in the settings. You need the current one.</td></tr>
+</table></div>
+<h3>Allowed destinations</h3>
+<p>Empty means full access. Otherwise, everything that isn't listed is blocked. Separate several rules with commas.</p>
+<div class="scroll"><table>
+  <tr><th>Rule</th><th>Allows</th></tr>
+  <tr><td><code>lan</code></td><td>all devices at home, but not the board's own page</td></tr>
+  <tr><td><code>device</code></td><td>the board's own page</td></tr>
+  <tr><td><code>192.168.1.20</code></td><td>one device</td></tr>
+  <tr><td><code>tcp:192.168.1.20:22</code></td><td>one service on one device, here SSH</td></tr>
+  <tr><td><code>lan:80-443</code></td><td>these ports on all devices at home</td></tr>
+</table></div>
+</section>
+
+<section id="update">
+<h2>Update</h2>
+<p>An update keeps the Wi-Fi settings, keys, and everyone's access. The tunnel is down for a few minutes.</p>
+<ul>
+  <li><b>With the installer:</b> download the newest one, connect the board by USB and choose <b>Update</b> instead of <b>First installation</b>.</li>
+  <li><b>From source:</b> run <code>git pull</code>, then <code>idf.py flash</code> in <code>firmware</code>. Leave out <code>erase-flash</code>.</li>
+</ul>
+<p>Afterwards, open the board's page and check that your phones are still listed. Boards from before the recovery code existed get one with the update: press <b class="ui">Show recovery code</b> and write it down.</p>
+</section>
+
+<section id="wifi">
+<h2>Change the Wi-Fi</h2>
+<p>For a new router, a new Wi-Fi password, or a new place. Keys and everyone's access stay. The board tries the new Wi-Fi for a minute. If that doesn't work, it goes back to the old settings, so a typo can't lock you out.</p>
+<h3>While you can still open the board's page</h3>
+<p>In the settings, enter the new Wi-Fi and press <b class="ui">Change Wi-Fi</b>. While you're there, press <b class="ui">Show recovery code</b> and write it down.</p>
+<h3 id="wifi-button">When you can't: three presses, no login</h3>
+<ol>
+  <li>With the board running, press <b>BOOT three times</b> within 3 seconds. Short presses, don't hold it.</li>
+  <li>Join the Wi-Fi <code>p2ptun-setup-xxxx</code>. Its password is your recovery code.</li>
+  <li>Open <code>http://192.168.4.1/</code>, enter the new Wi-Fi and press <b class="ui">Save &amp; reboot</b>.</li>
+</ol>
+<p>If the board can't join, it opens <code>p2ptun-setup-xxxx</code> again after about a minute, and the page says so. After 10 minutes without a change it returns to normal.</p>
+<h3 id="code">You don't have the recovery code</h3>
+<p>The board prints it over USB whenever it opens that Wi-Fi. Connect it to a computer, start a serial monitor with 115200 baud, then press BOOT three times. With your own port instead of <code>COM5</code>:</p>
+<pre><code>pip install pyserial
+python -m serial.tools.miniterm COM5 115200     # Linux: /dev/ttyUSB0 or /dev/ttyACM0</code></pre>
+</section>
+
+<section id="reset">
+<h2>Restart and reset</h2>
+<div class="scroll"><table>
+  <tr><th>You want to...</th><th>Do this</th><th>Erases</th></tr>
+  <tr><td>Restart</td><td>Unplug it for a moment, or press <b class="ui">Reboot</b> in the settings</td><td>nothing (the event list and open invites are gone)</td></tr>
+  <tr><td>Change only the Wi-Fi</td><td><a href="#wifi-button">Press BOOT three times</a></td><td>only the old Wi-Fi settings</td></tr>
+  <tr><td>Start over, or you forgot the admin password</td><td><a href="#factory">Hold BOOT for 5 seconds</a></td><td><b>everything</b></td></tr>
+  <tr><td>Remove the firmware too</td><td><a href="#remove">Erase the flash by USB</a></td><td><b>everything, and the firmware</b></td></tr>
+</table></div>
+<h3 id="factory">Factory reset</h3>
+<div class="note bad"><p>This can't be undone. It erases the Wi-Fi settings, the admin password, the board's keys, the fixed name and all access. Every phone and computer has to be invited again.</p></div>
+<ol>
+  <li>Connect the board to a computer and open a <a href="#code">serial monitor</a>. You need it to read the new setup password.</li>
+  <li>Let the board start. Holding BOOT <i>while you plug it in</i> does something else: it then waits for new firmware.</li>
+  <li>Hold <b>BOOT</b> for 5 seconds. The board erases its settings, restarts, and shows the new <code>p2ptun-setup-xxxx</code> password in the monitor. Write it down.</li>
+  <li>Continue with the <a href="#setup">first-time setup</a>.</li>
+  <li>On each phone and computer, delete the old tunnel in WireGuard, then <a href="#connect">connect it again</a> with a new invite.</li>
+</ol>
+<p>The installer can do the same: choose <b>First installation</b>. It erases everything, installs the newest version and shows the new password.</p>
+</section>
+
+<section id="trouble">
+<h2>Troubleshooting</h2>
+<h3>Installation</h3>
+<div class="scroll"><table>
+  <tr><th>Problem</th><th>Try this</th></tr>
+  <tr><td>The installer finds no board</td><td>Use another USB cable and the other USB port of the board. Hold BOOT, tap RESET, release BOOT. Boards with a separate USB chip may need its driver: <a href="https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers">CP210x</a> or CH340 (the name is printed on the small chip near the USB port).</td></tr>
+  <tr><td>The port can't be opened</td><td>Close other programs that use it, such as a serial monitor. On Linux, see the permission note under <a href="#install">Install</a>.</td></tr>
+  <tr><td>Writing fails in the middle</td><td>Start the installer with <code>--baud 115200</code>, and connect the board directly, without a hub.</td></tr>
+  <tr><td>"Secure Boot or flash encryption is on"</td><td>The board accepts only firmware signed by its owner. Use another board, or build and sign it yourself.</td></tr>
+</table></div>
+<h3>The board's page</h3>
+<div class="scroll"><table>
+  <tr><th>Problem</th><th>Try this</th></tr>
+  <tr><td><code>p2ptun.local</code> doesn't open</td><td>Use the IP address from the router's device list, with <code>http://</code>. The phone must be in the same network, not in a guest Wi-Fi.</td></tr>
+  <tr><td>The board isn't in the router's list</td><td>Check that the Wi-Fi has 2.4 GHz, then <a href="#wifi-button">enter it again</a>.</td></tr>
+  <tr><td>Login is locked</td><td>After 5 wrong passwords, your address has to wait a minute, and longer after each further lockout.</td></tr>
+  <tr><td>"the admin UI is only reachable through the p2ptun tunnel"</td><td>Turn WireGuard on and open <code>http://10.77.0.1/</code>.</td></tr>
+</table></div>
+<h3>The tunnel</h3>
+<div class="scroll"><table>
+  <tr><th>Problem</th><th>Try this</th></tr>
+  <tr><td>WireGuard is on, but nothing opens</td><td>Leave it on, open the client page on the same network and press <b class="ui">Connect</b>. If it says that there's nothing to import, turn WireGuard off and on.</td></tr>
+  <tr><td>It works at home but not outside</td><td>The config may be for home only. Press <b class="ui">Connect</b> while you're outside, and import the config it offers. Also check <b class="ui">Reachability</b>.</td></tr>
+  <tr><td>It works on some networks only</td><td>Over IPv6, both sides need it. Where the other network has only IPv4, you need UPnP or a <a href="#forward">forwarded port</a>.</td></tr>
+  <tr><td><code>10.77.0.1</code> opens, but a device at home doesn't</td><td>Check the <a href="#access">allowed destinations</a>, and that device's firewall. A server on it must listen on the network, not only on <code>127.0.0.1</code>.</td></tr>
+  <tr><td>Everything at home is unreachable on one particular network</td><td>That network may use the same addresses as your home, such as <code>192.168.1.x</code>. Use another network, or change the address range in your home router.</td></tr>
+  <tr><td>"no answer from the device"</td><td>The board is offline, that phone is blocked or expired, or the clock on the phone is wrong.</td></tr>
+</table></div>
+<h3>The fixed name</h3>
+<div class="scroll"><table>
+  <tr><th>Status</th><th>Meaning</th></tr>
+  <tr><td>refused by the DNS service</td><td>The name, user name or token is wrong. Correct it and save again.</td></tr>
+  <tr><td>no answer from the DNS service</td><td>The board tries again by itself. If it stays, check the update URL.</td></tr>
+  <tr><td>waiting for an address that clients can reach</td><td>There is no open port and no public IPv6 address. See <a href="#requirements">What you need</a>.</td></tr>
+  <tr><td>not used yet: the name also has an IPv4 address</td><td>Delete the A record at the DNS service. Phones would otherwise try IPv4, which doesn't work in your home.</td></tr>
+</table></div>
+<p>Still stuck? <a href="https://github.com/dmdhrumilmistry/esp32/issues">Open an issue</a>. Say what <b class="ui">Reachability</b> shows, but leave out passwords, codes, <code>p2ptun.conf</code> and your public addresses.</p>
+</section>
+
+<section id="remove">
+<h2>Remove it</h2>
+<p>Before you sell or give away the board:</p>
+<ol>
+  <li>Do a <a href="#factory">factory reset</a>, or erase the whole flash by USB:
+    <pre><code>pip install esptool
+python -m esptool --port COM5 erase-flash       # esptool before version 5: erase_flash</code></pre></li>
+  <li>Delete the tunnel in the WireGuard app on each phone and computer. On the client page, press <b class="ui">Forget key</b>.</li>
+  <li>If you used them, delete the name at the DNS service and the forwarded port in the router.</li>
+</ol>
+</section>
+
+<section id="others">
+<h2>Sentinel, Gatekeeper, Sniffer</h2>
+<p>The same repository has three more firmwares. A board runs one at a time, and installing another one replaces it. All need an ESP32 or ESP32-S3 with 4 MB of flash.</p>
+<div class="scroll"><table>
+  <tr><th></th><th>Also needs</th><th>Install</th><th>Reset</th></tr>
+  <tr><td><a href="https://github.com/dmdhrumilmistry/esp32/blob/main/sentinel/README.md">Sentinel</a><br>watches the network for attacks</td><td>2.4 GHz Wi-Fi</td><td>With the same installer: choose <b>sentinel</b>. Setup as above, then open <code>http://sentinel.local/</code>.</td><td>Hold BOOT for 5 seconds. It has no three-press Wi-Fi change.</td></tr>
+  <tr><td><a href="https://github.com/dmdhrumilmistry/esp32/blob/main/gatekeeper/README.md">Gatekeeper</a><br>a button that approves risky commands</td><td>2.4 GHz Wi-Fi, Python 3, ESP-IDF</td><td><code>idf.py flash</code> in <code>gatekeeper</code>, then <code>gatekeeper.py setup --ssid "My Wi-Fi"</code></td><td><code>gatekeeper.py setup --replace --ssid "My Wi-Fi"</code> erases it and sets it up again. Its button only approves and refuses.</td></tr>
+  <tr><td><a href="https://github.com/dmdhrumilmistry/esp32/blob/main/sniffer/README.md">Sniffer</a><br>shows Wi-Fi and Bluetooth nearby</td><td>a computer by USB, Python 3, ESP-IDF</td><td><code>idf.py flash</code> in <code>sniffer</code>, then <code>sniff.py</code></td><td>Not needed. It saves nothing.</td></tr>
+</table></div>
+</section>
+</main>
+</div>
+</body>
+</html>
