@@ -35,7 +35,7 @@ def allowed(pkt):
 @unittest.skipUnless(HOST.exists(), "run `make -C tests/host` first")
 class TestEndpoint(unittest.TestCase):
     def test_valid(self):
-        for ip in ("2001:db8::1", "2001:DB8:0:0:1::", "2405:201:0:b12c:540e:4f2d:2c80:ae4b", "3fff::", "2000::ffff:1"):
+        for ip in ("2001:db8::1", "2001:DB8:0:0:1::", "2001:db8:0:b0b:540e:4f2d:2c80:ae4b", "3fff::", "2000::ffff:1"):
             self.assertEqual(run("ep6", f"[{ip}]:51821"), f"{ipaddress.ip_address(ip).packed.hex()} 51821", ip)
         self.assertTrue(run("ep6", "[2001:db8::1]:65535").endswith(" 65535"))
 

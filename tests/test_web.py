@@ -222,7 +222,7 @@ class TestWebConfig(unittest.TestCase):
             return js(cmd="candidate", line=f"candidate:1 1 udp 2113937151 {addr} 54321 typ {typ} raddr 0.0.0.0 rport 0")["ip"]
         self.assertEqual(ip("203.0.113.9", "srflx"), {"v4": "203.0.113.9"})
         self.assertEqual(ip("2001:db8::9", "srflx"), {"v6": "2001:db8::9"})
-        self.assertEqual(ip("2405:201:0:1::9", "host"), {"v6": "2405:201:0:1::9"})
+        self.assertEqual(ip("2001:db8:0:1::9", "host"), {"v6": "2001:db8:0:1::9"})
         for addr in ("192.168.1.5", "fe80::1", "fd00::1", "4be0c1de-1234.local"):
             self.assertIsNone(ip(addr, "host"), addr)
 
